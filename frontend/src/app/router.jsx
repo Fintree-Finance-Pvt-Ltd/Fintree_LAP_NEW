@@ -21,34 +21,155 @@ import MyLeads from '../features/rm/pages/MyLeads.jsx';
 import PaymentManagement from '../features/rm/pages/PaymentManagement.jsx';
 import RMDashboard from '../features/rm/pages/RMDashboard.jsx';
 import SubmitToBM from '../features/rm/pages/SubmitToBM.jsx';
-
+import RoleDashboardRedirect from '../components/layout/RoleDashboardRedirect.jsx';
 
 import AdminDashboard from '../features/ADMIN/pages/AdminDashboard.jsx';
 import RolesAccess from '../features/ADMIN/pages/rolesAccess.jsx';
+import Hub from "../features/Hub/pages/Hub.jsx"; //Hub
+import Spokes from "../features/Spokes/pages/Spokes.jsx"; //Spokes
+import Administration from "../features/ADMIN/pages/Administration.jsx"; //Administration
+import TodaysMapPage from "../features/ADMIN/pages/TodaysMapPage.jsx"; // Today's Map
+
+import PartnersManagement from "../features/Partners/pages/PartnersManagement.jsx"; //Partners
 
 import BmDashboard from '../features/BM/pages/BmDashboard.jsx'
 import BMReview from '../features/BM/pages/BMReview.jsx';
 import BMApproved from '../features/BM/pages/BmApproved.jsx';
 import ChargesApproved from '../features/BM/pages/ChargesApproved.jsx';
+
+import CmPreliminaryCreditScreening from "../features/credit/pages/CmPreliminaryCreditScreening.jsx";
+import CreditManagerDashboard from '../features/credit/pages/CreditManagerDashboard.jsx';
+import CMApplicationData from "../features/credit/pages/CMApplicationData.jsx";
+import CreditMakerProposal from "../features/credit/pages/CreditMakerProposal.jsx";
+import CreditCheckerReview from "../features/credit/pages/CreditCheckerReview.jsx";
+
+import ValuationDashboard from "../features/valuation/pages/ValuationDashboard.jsx";
+import ValuationPage from "../features/valuation/pages/ValuationPage.jsx";
+
+// Legal Dashboard
+import LegalDashboard from "../features/Legal/pages/LegalDashboard.jsx";
+import LegalQueue from "../features/Legal/pages/LegalQueue.jsx";
+
+import LmsLoanAccounts from "../features/lms/pages/LmsLoanAccounts.jsx";
+import LmsDisbursements from "../features/lms/pages/LmsDisbursements.jsx";
+import LmsRepayments from "../features/lms/pages/LmsRepayments.jsx";
+import LmsUtrUpload from "../features/lms/pages/LmsUtrUpload.jsx";
+import LmsNach from "../features/lms/pages/LmsNach.jsx";
+
+import LmsCollections from "../features/lms/pages/LmsCollections.jsx";
+
+
 // import BMReviewQueue from '../features/BM/pages/ReviewQueue.jsx';
 
+/*Operations pages */
+import OperationsDashboard from '../features/Operation/pages/OperationsDashboard.jsx';
+import OpsChecker from "../features/Operation/pages/OpsChecker.jsx";
+import OpsMaker from "../features/Operation/pages/OpsMaker.jsx";
+// MIS Reports
+import MISReports from "../features/applications/pages/MisReports.jsx";
+import OPSReview from '../features/Operation/pages/OpsReview.jsx';
+import LegalCleared from '../features/Operation/pages/LegalCleared.jsx';
+import OpsHead from '../features/Operation/pages/OpsHead.jsx';
+
+
+
+import LmsDashboard from "../features/lms/pages/LmsDashboard.jsx";
+import LegalApprovedCases from '../features/credit/pages/LegalApprovedCases.jsx';
+import AttendancePage from '../features/attendance/pages/AttendancePage.jsx';
+import LeaveManagementPage from '../features/leaves/pages/LeaveManagementPage.jsx';
+import ClaimsManagementPage from '../features/claims/pages/ClaimsManagementPage.jsx';
+
 const protectedChildren = [
-  { path: '/dashboard', element: <DashboardPage /> },
+  { path: '/dashboard', element: <RoleDashboardRedirect /> },
+  { path: '/attendance', element: <AttendancePage /> },
+  { path: '/leave-management', element: <LeaveManagementPage /> },
+  { path: '/leaves', element: <LeaveManagementPage /> },
+  { path: '/claims', element: <ClaimsManagementPage /> },
+  { path: '/claim-management', element: <ClaimsManagementPage /> },
   { path: '/applications', element: <ApplicationsPage /> },
   { path: '/applications/create', element: <CreateApplicationPage /> },
+
   { path: '/applications/:applicationId', element: <ApplicationDetailsPage /> },
 
   // RM routes (wired to Sidebar.jsx)
   { path: '/rmDashboard', element: <RMDashboard /> },
   { path: '/adminDashboard', element: <AdminDashboard /> },
+  { path: "/admin/partners", element: <PartnersManagement /> },
+  { path: "/admin/hub", element: <Hub /> },
+  { path: "/admin/spokes", element: <Spokes /> },
+  { path: "/admin/administration", element: <Administration /> },
+  { path: "/admin/todays-map", element: <TodaysMapPage /> },
+  { path: "/todays-map", element: <TodaysMapPage /> },
 
   // BM routes (wired to Sidebar.jsx)
   { path: '/bmDashboard', element: <BmDashboard /> },
   { path: '/bmReview', element: <BMReview /> },
-  {path: "/bmReview/:applicationId", element: <BMReview />,},
+  { path: "/bmReview/:applicationId", element: <BMReview />, },
   { path: '/roles-access', element: <RolesAccess /> },
-  {path: "/bmApproved", element: <BMApproved />,},
-  {path: "/chargesApproved", element: <ChargesApproved />,},
+  { path: "/bmApproved", element: <BMApproved />, },
+  { path: "/chargesApproved", element: <ChargesApproved />, },
+
+  // Operations routes
+  {path: "/operationsDashboard", element: <OperationsDashboard />,},
+  {path: "/operations/maker/:applicationId", element: <OpsMaker />,},
+  {path: "/operations/checker/:applicationId", element: <OpsChecker />,},
+  {
+  path : "/operations/legal-cleared",
+  element: <LegalCleared/>,
+},
+
+  {path: "/operations/head/:applicationId", element: <OpsHead />,},
+  // Common MIS and reports route
+  { path: "/reports",element: <MISReports />, },
+
+  {path: "/operations-review", element: <OPSReview />, },
+
+  { path: "/field-visits", element: <FieldVisits /> },
+  { path: "/field-visits/:applicationId", element: <FieldVisits /> },
+  { path: "/field-visits/:applicationId", element: <FieldVisits /> },
+
+  { path: "/geo-verification", element: <GeoVerification /> },
+  { path: "/geo-verification/:applicationId", element: <GeoVerification /> },
+
+  { path: "/geo-verification/:applicationId?", element: <GeoVerification /> },
+  // Credit Manager routes
+
+  { path: '/credit-dashboard', element: <CreditManagerDashboard /> },
+  { path: '/credit/maker', element: <CreditManagerDashboard /> },
+  { path: '/credit/checker', element: <CreditManagerDashboard /> },
+  { path: "/cm-screening", element: <CmPreliminaryCreditScreening /> },
+  { path: "/cm-screening/:applicationId", element: <CmPreliminaryCreditScreening /> },
+  { path: "/cm-application-data", element: <CMApplicationData /> },
+  { path: "/cm-application-data/:applicationId", element: <CMApplicationData /> },
+  { path: "/credit-maker", element: <CreditMakerProposal /> },
+  { path: "/credit-maker/:applicationId", element: <CreditMakerProposal /> },
+  { path: "/credit-checker", element: <CreditCheckerReview /> },
+  { path: "/credit-checker/:applicationId", element: <CreditCheckerReview /> },
+    { path: "/legal-approved-to-credit-maker", element: <LegalApprovedCases /> },
+
+
+  // Legal Officer route
+  { path: "/legal-dashboard", element: <LegalDashboard /> },
+  { path: "/legal-queue", element: <LegalQueue /> },
+
+
+  // valuation 
+  { path: "/valuation-dashboard", element: <ValuationDashboard /> },
+  { path: "/valuation", element: <ValuationPage /> },
+  { path: "/valuation/:applicationId", element: <ValuationPage /> },
+
+  // LMS routes
+  { path: "/lms-dashboard", element: <LmsDashboard /> },
+{ path: "/lms/loan-accounts", element: <LmsLoanAccounts /> },
+{ path: "/lms/disbursements", element: <LmsDisbursements /> },
+{ path: "/lms/repayments", element: <LmsRepayments /> },
+{ path: "/lms/utr-upload", element: <LmsUtrUpload /> },
+{ path: "/lms/nach", element: <LmsNach /> },
+// { path: "/lms/soa", element: <LmsSoa /> },
+{ path: "/lms/collections", element: <LmsCollections /> },
+// { path: "/lms/reports", element: <LmsReports /> },
+
+
 
 
   { path: '/my-leads', element: <MyLeads /> },
@@ -59,11 +180,11 @@ const protectedChildren = [
   { path: '/geo-verification/:applicationId?', element: <GeoVerification /> },
   { path: '/kyc-documents/:applicationId?', element: <KycDocuments /> },
 
-{ path: '/charges-receipts', element: <ChargesReceipts /> },
-{ path: '/charges-receipts/:applicationId', element: <ChargesReceipts /> },
+  { path: '/charges-receipts', element: <ChargesReceipts /> },
+  { path: '/charges-receipts/:applicationId', element: <ChargesReceipts /> },
 
- { path: '/payment-management', element: <PaymentManagement /> },
-{ path: '/payment-management/:applicationId', element: <PaymentManagement /> },
+  { path: '/payment-management', element: <PaymentManagement /> },
+  { path: '/payment-management/:applicationId', element: <PaymentManagement /> },
 
   { path: '/submit-bm/:applicationId?', element: <SubmitToBM /> },
 
@@ -81,6 +202,7 @@ const protectedChildren = [
     '/credit/maker',
     '/credit/checker',
     '/operations/maker',
+    '/operations/head',
     '/operations/checker',
     '/payments/reconciliation',
     '/loan-accounts',

@@ -14,6 +14,7 @@ import {
   FaTimes,
 } from "react-icons/fa";
 import { useNavigate, useParams } from "react-router-dom";
+import { useAuth } from "../../../hooks/useAuth.js";
 import { rmApi } from "../rmApi.js";
 import {
   buildWorkflowTimeline,
@@ -255,7 +256,7 @@ function GeoCameraModal({ isOpen, onClose, onCapture, blockName }) {
         const pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, timeout: 12000 }));
         const address = await reverseGeocode(pos.coords.latitude, pos.coords.longitude);
         setCaptureLocation({ latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy, locationName: address });
-        
+
         const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
         streamRef.current = stream;
         if (videoRef.current) videoRef.current.srcObject = stream;
@@ -280,7 +281,7 @@ function GeoCameraModal({ isOpen, onClose, onCapture, blockName }) {
     canvas.height = videoRef.current.videoHeight || 720;
     const ctx = canvas.getContext("2d");
     ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
-    
+
     ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
     ctx.fillRect(0, canvas.height - 80, canvas.width, 80);
     ctx.font = "16px Arial"; ctx.fillStyle = "#fff";
@@ -342,40 +343,138 @@ function FormField({ label, required = false, children }) {
   );
 }
 
-function PhotoUpload({ block, title, description, selectedFiles, uploadedDocuments, disabled, onFilesChange, onDeleteDocument, deletingDocumentId, blockLabel }) {
+function PhotoUpload({
+  block,
+  title,
+  description,
+  selectedFiles,
+  uploadedDocuments,
+  disabled,
+  allowExtraFiles = false,
+  onFilesChange,
+  onDeleteDocument,
+  deletingDocumentId,
+  blockLabel,
+}) {
   const maxFiles = DOCUMENT_NAMES[block]?.length || 0;
-  const remainingSlots = Math.max(maxFiles - (selectedFiles.length + uploadedDocuments.length), 0);
+  const usedCount = selectedFiles.length + uploadedDocuments.length;
+  const remainingSlots = allowExtraFiles
+    ? Math.max(99 - selectedFiles.length, 0)
+    : Math.max(maxFiles - usedCount, 0);
+
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [preview, setPreview] = useState(null);
 
+  const canCapture = !disabled && remainingSlots > 0;
+
   return (
     <div className="space-y-3">
-      <div onClick={() => !disabled && remainingSlots > 0 && setIsCameraOpen(true)} className={`rounded-xl border-2 border-dashed p-4 text-center ${disabled || remainingSlots === 0 ? "bg-slate-50 border-slate-200 opacity-60 cursor-not-allowed" : "border-blue-200 bg-blue-50/30 cursor-pointer hover:border-blue-400"}`}>
+      <div
+        onClick={() => canCapture && setIsCameraOpen(true)}
+        className={`rounded-xl border-2 border-dashed p-4 text-center ${
+          !canCapture
+            ? "cursor-not-allowed border-slate-200 bg-slate-50 opacity-60"
+            : "cursor-pointer border-blue-200 bg-blue-50/30 hover:border-blue-400"
+        }`}
+      >
         <FaCamera className="mx-auto mb-1 text-slate-400" size={16} />
         <div className="text-xs font-bold text-slate-700">{title}</div>
         <div className="text-[10px] text-slate-400">{description}</div>
-        <div className="mt-1 text-[10px] font-bold text-blue-600">{remainingSlots > 0 ? `${remainingSlots} slots remaining` : "Limits reached"}</div>
+        <div className="mt-1 text-[10px] font-bold text-blue-600">
+          {allowExtraFiles
+            ? "Valuation can upload additional revisit photos"
+            : remainingSlots > 0
+              ? `${remainingSlots} slots remaining`
+              : "Limits reached"}
+        </div>
       </div>
 
-      <GeoCameraModal isOpen={isCameraOpen} onClose={() => setIsCameraOpen(false)} onCapture={(f) => onFilesChange([...selectedFiles, f])} blockName={blockLabel} />
-      <ImagePreviewModal imageUrl={preview?.url} title={preview?.title} onClose={() => setPreview(null)} />
+      <GeoCameraModal
+        isOpen={isCameraOpen}
+        onClose={() => setIsCameraOpen(false)}
+        onCapture={(file) => onFilesChange([...selectedFiles, file])}
+        blockName={blockLabel}
+      />
 
-      {uploadedDocuments.map(doc => (
-        <div key={doc.id} className="flex justify-between items-center border border-emerald-100 bg-emerald-50/40 px-3 py-1.5 rounded-xl text-xs">
-          <span className="truncate font-bold text-slate-700">{doc.fileName || doc.documentName}</span>
+      <ImagePreviewModal
+        imageUrl={preview?.url}
+        title={preview?.title}
+        onClose={() => setPreview(null)}
+      />
+
+      {uploadedDocuments.map((doc) => (
+        <div
+          key={doc.id}
+          className="flex items-center justify-between rounded-xl border border-emerald-100 bg-emerald-50/40 px-3 py-1.5 text-xs"
+        >
+          <span className="truncate font-bold text-slate-700">
+            {doc.fileName || doc.documentName}
+          </span>
+
           <div className="flex gap-2">
-            <button onClick={() => setPreview({ url: doc.fileUrl || doc.documentUrl || doc.url, title: doc.documentName })} className="text-blue-600 font-bold"><FaEye /></button>
-            {!disabled && <button disabled={deletingDocumentId === doc.id} onClick={() => onDeleteDocument(doc.id)} className="text-rose-500"><FaTrash /></button>}
+            <button
+              type="button"
+              onClick={() =>
+                setPreview({
+                  url: doc.fileUrl || doc.documentUrl || doc.url,
+                  title: doc.documentName,
+                })
+              }
+              className="font-bold text-blue-600"
+            >
+              <FaEye />
+            </button>
+
+            {!disabled && (
+              <button
+                type="button"
+                disabled={deletingDocumentId === doc.id}
+                onClick={() => onDeleteDocument(doc.id)}
+                className="text-rose-500 disabled:opacity-40"
+              >
+                <FaTrash />
+              </button>
+            )}
           </div>
         </div>
       ))}
 
-      {selectedFiles.map((file, i) => (
-        <div key={i} className="flex justify-between items-center border border-blue-100 bg-blue-50/40 px-3 py-1.5 rounded-xl text-xs">
-          <span className="truncate font-bold text-slate-700">{file.name}</span>
+      {selectedFiles.map((file, index) => (
+        <div
+          key={`${file.name}-${index}`}
+          className="flex items-center justify-between rounded-xl border border-blue-100 bg-blue-50/40 px-3 py-1.5 text-xs"
+        >
+          <span className="truncate font-bold text-slate-700">
+            {file.name}
+          </span>
+
           <div className="flex gap-2">
-            <button onClick={() => setPreview({ url: URL.createObjectURL(file), title: file.name })} className="text-blue-600 font-bold"><FaEye /></button>
-            {!disabled && <button onClick={() => onFilesChange(selectedFiles.filter((_, idx) => idx !== i))} className="text-rose-500"><FaTrash /></button>}
+            <button
+              type="button"
+              onClick={() =>
+                setPreview({
+                  url: URL.createObjectURL(file),
+                  title: file.name,
+                })
+              }
+              className="font-bold text-blue-600"
+            >
+              <FaEye />
+            </button>
+
+            {!disabled && (
+              <button
+                type="button"
+                onClick={() =>
+                  onFilesChange(
+                    selectedFiles.filter((_, idx) => idx !== index),
+                  )
+                }
+                className="text-rose-500"
+              >
+                <FaTrash />
+              </button>
+            )}
           </div>
         </div>
       ))}
@@ -383,17 +482,31 @@ function PhotoUpload({ block, title, description, selectedFiles, uploadedDocumen
   );
 }
 
-function VisitSaveButton({ label, disabled, isSaving, onSave, saved }) {
-  if (saved) {
+function VisitSaveButton({
+  label,
+  updateLabel,
+  disabled,
+  isSaving,
+  onSave,
+  saved,
+  savedLocked,
+}) {
+  if (saved && savedLocked) {
     return (
-      <div className="w-full text-center py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-md">
+      <div className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-center text-xs font-extrabold text-white shadow-md">
         <FaCheckCircle size={14} /> Done
       </div>
     );
   }
+
   return (
-    <button type="button" disabled={disabled || isSaving} onClick={onSave} className="w-full rounded-xl bg-blue-600 py-2.5 text-xs font-extrabold text-white shadow-md hover:bg-blue-700 disabled:opacity-40">
-      {isSaving ? "Saving..." : label}
+    <button
+      type="button"
+      disabled={disabled || isSaving}
+      onClick={onSave}
+      className="w-full rounded-xl bg-blue-600 py-2.5 text-xs font-extrabold text-white shadow-md hover:bg-blue-700 disabled:opacity-40"
+    >
+      {isSaving ? "Saving..." : saved ? updateLabel || "Update Visit" : label}
     </button>
   );
 }
@@ -401,7 +514,9 @@ function VisitSaveButton({ label, disabled, isSaving, onSave, saved }) {
 /* =========================================================
    CONTAINER CARD MODULES (RESIDENCE, BUSINESS, COLLATERAL)
 ========================================================= */
-function CustomerResidenceCard({ form, selectedFiles, uploadedDocuments, disabled, onChange, onFilesChange, onDeleteDocument, deletingDocumentId, onSave, isSaving, saved, isTranslucent }) {
+function CustomerResidenceCard({ form, selectedFiles, uploadedDocuments, disabled, allowSavedEdit = false, allowExtraPhotos = false, onChange, onFilesChange, onDeleteDocument, deletingDocumentId, onSave, isSaving, saved, isTranslucent }) {
+  const isSavedLocked = saved && !allowSavedEdit;
+
   return (
     <div className={`space-y-4 rounded-2xl border p-6 transition-all shadow-sm ${saved ? "border-emerald-200 bg-emerald-50/30 ring-2 ring-emerald-500" : "border-slate-100 bg-white"} ${isTranslucent ? "opacity-40 pointer-events-none select-none" : ""}`}>
       <div className="flex justify-between items-start border-b pb-2">
@@ -411,15 +526,15 @@ function CustomerResidenceCard({ form, selectedFiles, uploadedDocuments, disable
         </div>
         {saved && <span className="bg-emerald-600 text-white text-[10px] uppercase font-bold px-2 py-0.5 rounded-full">Completed</span>}
       </div>
-      
+
       <FormField label="Visit Date" required>
-        <input type="date" value={form.visitDate} disabled={disabled || saved} onChange={e => onChange("visitDate", e.target.value)} className={inputClass} />
+        <input type="date" value={form.visitDate} disabled={disabled || isSavedLocked} onChange={e => onChange("visitDate", e.target.value)} className={inputClass} />
       </FormField>
       <FormField label="Customer Name" required>
-        <input type="text" value={form.customerName} disabled={disabled || saved} onChange={e => onChange("customerName", e.target.value)} className={inputClass} />
+        <input type="text" value={form.customerName} disabled={disabled || isSavedLocked} onChange={e => onChange("customerName", e.target.value)} className={inputClass} />
       </FormField>
       <FormField label="Person Met" required>
-        <select value={form.personMet} disabled={disabled || saved} onChange={e => onChange("personMet", e.target.value)} className={inputClass}>
+        <select value={form.personMet} disabled={disabled || isSavedLocked} onChange={e => onChange("personMet", e.target.value)} className={inputClass}>
           <option value="Customer">Customer</option>
           <option value="Spouse">Spouse</option>
           <option value="Co-Applicant">Co-Applicant</option>
@@ -427,10 +542,10 @@ function CustomerResidenceCard({ form, selectedFiles, uploadedDocuments, disable
         </select>
       </FormField>
       <FormField label="Residence Address" required>
-        <textarea rows={2} value={form.residenceAddress} disabled={disabled || saved} onChange={e => onChange("residenceAddress", e.target.value)} className={textareaClass} />
+        <textarea rows={2} value={form.residenceAddress} disabled={disabled || isSavedLocked} onChange={e => onChange("residenceAddress", e.target.value)} className={textareaClass} />
       </FormField>
       <FormField label="Residence Type" required>
-        <select value={form.residenceType} disabled={disabled || saved} onChange={e => onChange("residenceType", e.target.value)} className={inputClass}>
+        <select value={form.residenceType} disabled={disabled || isSavedLocked} onChange={e => onChange("residenceType", e.target.value)} className={inputClass}>
           <option value="">Select option</option>
           <option value="Owned">Owned</option>
           <option value="Rented">Rented</option>
@@ -438,23 +553,25 @@ function CustomerResidenceCard({ form, selectedFiles, uploadedDocuments, disable
         </select>
       </FormField>
       <FormField label="Visit Result" required>
-        <select value={form.visitResult} disabled={disabled || saved} onChange={e => onChange("visitResult", e.target.value)} className={inputClass}>
+        <select value={form.visitResult} disabled={disabled || isSavedLocked} onChange={e => onChange("visitResult", e.target.value)} className={inputClass}>
           <option value="">Select option</option>
           <option value="Positive">Positive</option>
           <option value="Negative">Negative</option>
         </select>
       </FormField>
       <FormField label="Remarks" required>
-        <textarea rows={2} value={form.remarks} disabled={disabled || saved} onChange={e => onChange("remarks", e.target.value)} className={textareaClass} />
+        <textarea rows={2} value={form.remarks} disabled={disabled || isSavedLocked} onChange={e => onChange("remarks", e.target.value)} className={textareaClass} />
       </FormField>
 
-      <PhotoUpload block={VISIT_BLOCKS.CUSTOMER_RESIDENCE} title="Residence Photos" description="Frontage, internal setup" selectedFiles={selectedFiles} uploadedDocuments={uploadedDocuments} disabled={disabled || saved} onFilesChange={onFilesChange} onDeleteDocument={onDeleteDocument} deletingDocumentId={deletingDocumentId} blockLabel="Residence" />
-      <VisitSaveButton label="Save Customer Visit" disabled={disabled} isSaving={isSaving} onSave={onSave} saved={saved} />
+      <PhotoUpload block={VISIT_BLOCKS.CUSTOMER_RESIDENCE} title="Residence Photos" description="Frontage, internal setup" selectedFiles={selectedFiles} uploadedDocuments={uploadedDocuments} disabled={disabled || isSavedLocked} onFilesChange={onFilesChange} onDeleteDocument={onDeleteDocument} deletingDocumentId={deletingDocumentId} blockLabel="Residence" allowExtraFiles={allowExtraPhotos} />
+      <VisitSaveButton label="Save Customer Visit" updateLabel="Update Customer Visit" disabled={disabled} isSaving={isSaving} onSave={onSave} saved={saved} savedLocked={isSavedLocked} />
     </div>
   );
 }
 
-function BusinessOfficeCard({ form, selectedFiles, uploadedDocuments, disabled, onChange, onFilesChange, onDeleteDocument, deletingDocumentId, onSave, isSaving, saved, isTranslucent }) {
+function BusinessOfficeCard({ form, selectedFiles, uploadedDocuments, disabled, allowSavedEdit = false, allowExtraPhotos = false, onChange, onFilesChange, onDeleteDocument, deletingDocumentId, onSave, isSaving, saved, isTranslucent }) {
+  const isSavedLocked = saved && !allowSavedEdit;
+
   return (
     <div className={`space-y-4 rounded-2xl border p-6 transition-all shadow-sm ${saved ? "border-emerald-200 bg-emerald-50/30 ring-2 ring-emerald-500" : "border-slate-100 bg-white"} ${isTranslucent ? "opacity-40 pointer-events-none select-none" : ""}`}>
       <div className="flex justify-between items-start border-b pb-2">
@@ -466,25 +583,25 @@ function BusinessOfficeCard({ form, selectedFiles, uploadedDocuments, disabled, 
       </div>
 
       <FormField label="Visit Date" required>
-        <input type="date" value={form.visitDate} disabled={disabled || saved} onChange={e => onChange("visitDate", e.target.value)} className={inputClass} />
+        <input type="date" value={form.visitDate} disabled={disabled || isSavedLocked} onChange={e => onChange("visitDate", e.target.value)} className={inputClass} />
       </FormField>
       <FormField label="Occupation Type" required>
-        <input type="text" value={form.occupationType} disabled={disabled || saved} onChange={e => onChange("occupationType", e.target.value)} className={inputClass} />
+        <input type="text" value={form.occupationType} disabled={disabled || isSavedLocked} onChange={e => onChange("occupationType", e.target.value)} className={inputClass} />
       </FormField>
       <FormField label="Business Name" required>
-        <input type="text" value={form.businessName} disabled={disabled || saved} onChange={e => onChange("businessName", e.target.value)} className={inputClass} />
+        <input type="text" value={form.businessName} disabled={disabled || isSavedLocked} onChange={e => onChange("businessName", e.target.value)} className={inputClass} />
       </FormField>
       <FormField label="Business Vintage (Years)" required>
-        <input type="number" value={form.businessVintage} disabled={disabled || saved} onChange={e => onChange("businessVintage", e.target.value)} className={inputClass} />
+        <input type="number" value={form.businessVintage} disabled={disabled || isSavedLocked} onChange={e => onChange("businessVintage", e.target.value)} className={inputClass} />
       </FormField>
       <FormField label="Business Activity" required>
-        <input type="text" value={form.businessActivity} disabled={disabled || saved} onChange={e => onChange("businessActivity", e.target.value)} className={inputClass} />
+        <input type="text" value={form.businessActivity} disabled={disabled || isSavedLocked} onChange={e => onChange("businessActivity", e.target.value)} className={inputClass} />
       </FormField>
       <FormField label="Employee Count" required>
-        <input type="number" value={form.employeeCount} disabled={disabled || saved} onChange={e => onChange("employeeCount", e.target.value)} className={inputClass} />
+        <input type="number" value={form.employeeCount} disabled={disabled || isSavedLocked} onChange={e => onChange("employeeCount", e.target.value)} className={inputClass} />
       </FormField>
       <FormField label="Stock Setup" required>
-        <select value={form.stockOfficeSetup} disabled={disabled || saved} onChange={e => onChange("stockOfficeSetup", e.target.value)} className={inputClass}>
+        <select value={form.stockOfficeSetup} disabled={disabled || isSavedLocked} onChange={e => onChange("stockOfficeSetup", e.target.value)} className={inputClass}>
           <option value="">Select position</option>
           <option value="Adequate">Adequate</option>
           <option value="Available">Available</option>
@@ -492,27 +609,28 @@ function BusinessOfficeCard({ form, selectedFiles, uploadedDocuments, disabled, 
         </select>
       </FormField>
       <FormField label="Visit Result" required>
-        <select value={form.visitResult} disabled={disabled || saved} onChange={e => onChange("visitResult", e.target.value)} className={inputClass}>
+        <select value={form.visitResult} disabled={disabled || isSavedLocked} onChange={e => onChange("visitResult", e.target.value)} className={inputClass}>
           <option value="">Select option</option>
           <option value="Positive">Positive</option>
           <option value="Negative">Negative</option>
         </select>
       </FormField>
       <FormField label="Remarks" required>
-        <textarea rows={2} value={form.remarks} disabled={disabled || saved} onChange={e => onChange("remarks", e.target.value)} className={textareaClass} />
+        <textarea rows={2} value={form.remarks} disabled={disabled || isSavedLocked} onChange={e => onChange("remarks", e.target.value)} className={textareaClass} />
       </FormField>
 
-      <PhotoUpload block={VISIT_BLOCKS.BUSINESS_OFFICE} title="Business Photos" description="Office signage, interior workspace" selectedFiles={selectedFiles} uploadedDocuments={uploadedDocuments} disabled={disabled || saved} onFilesChange={onFilesChange} onDeleteDocument={onDeleteDocument} deletingDocumentId={deletingDocumentId} blockLabel="Business" />
-      <VisitSaveButton label="Save Business Visit" disabled={disabled} isSaving={isSaving} onSave={onSave} saved={saved} />
+      <PhotoUpload block={VISIT_BLOCKS.BUSINESS_OFFICE} title="Business Photos" description="Office signage, interior workspace" selectedFiles={selectedFiles} uploadedDocuments={uploadedDocuments} disabled={disabled || isSavedLocked} onFilesChange={onFilesChange} onDeleteDocument={onDeleteDocument} deletingDocumentId={deletingDocumentId} blockLabel="Business" allowExtraFiles={allowExtraPhotos} />
+      <VisitSaveButton label="Save Business Visit" updateLabel="Update Business Visit" disabled={disabled} isSaving={isSaving} onSave={onSave} saved={saved} savedLocked={isSavedLocked} />
     </div>
   );
 }
 
-function PropertyVisitCard({ block, form, propertyCategory, selectedFiles, uploadedDocuments, disabled, onChange, onFilesChange, onDeleteDocument, deletingDocumentId, onSave, isSaving, saved, isTranslucent }) {
+function PropertyVisitCard({ block, form, propertyCategory, selectedFiles, uploadedDocuments, disabled, allowSavedEdit = false, allowExtraPhotos = false, onChange, onFilesChange, onDeleteDocument, deletingDocumentId, onSave, isSaving, saved, isTranslucent }) {
   const config = PROPERTY_VISIT_CONFIG[propertyCategory];
   if (!config) return null;
   const Icon = config.icon;
   const propertyTypes = PROPERTY_TYPE[propertyCategory] || [];
+  const isSavedLocked = saved && !allowSavedEdit;
 
   return (
     <div className={`space-y-4 rounded-2xl border p-6 transition-all shadow-sm ${saved ? "border-emerald-200 bg-emerald-50/30 ring-2 ring-emerald-500" : "border-slate-100 bg-white"} ${isTranslucent ? "opacity-40 pointer-events-none select-none" : ""}`}>
@@ -525,53 +643,116 @@ function PropertyVisitCard({ block, form, propertyCategory, selectedFiles, uploa
       </div>
 
       <FormField label="Visit Date" required>
-        <input type="date" value={form.visitDate} disabled={disabled || saved} onChange={e => onChange("visitDate", e.target.value)} className={inputClass} />
+        <input type="date" value={form.visitDate} disabled={disabled || isSavedLocked} onChange={e => onChange("visitDate", e.target.value)} className={inputClass} />
       </FormField>
       <FormField label="Property Type" required>
-        <select value={form.propertyType} disabled={disabled || saved} onChange={e => onChange("propertyType", e.target.value)} className={inputClass}>
+        <select value={form.propertyType} disabled={disabled || isSavedLocked} onChange={e => onChange("propertyType", e.target.value)} className={inputClass}>
           <option value="">Select Option</option>
           {propertyTypes.map(t => <option key={t} value={t}>{t}</option>)}
         </select>
       </FormField>
       <FormField label="Property Address" required>
-        <textarea rows={2} value={form.propertyAddress} disabled={disabled || saved} onChange={e => onChange("propertyAddress", e.target.value)} className={textareaClass} />
+        <textarea rows={2} value={form.propertyAddress} disabled={disabled || isSavedLocked} onChange={e => onChange("propertyAddress", e.target.value)} className={textareaClass} />
       </FormField>
       <FormField label="Ownership Status" required>
-        <select value={form.ownership} disabled={disabled || saved} onChange={e => onChange("ownership", e.target.value)} className={inputClass}>
+        <select value={form.ownership} disabled={disabled || isSavedLocked} onChange={e => onChange("ownership", e.target.value)} className={inputClass}>
           <option value="">Select option</option>
           <option value="Self">Self Owned</option>
           <option value="Joint">Joint Ownership</option>
         </select>
       </FormField>
       <FormField label={config.usageLabel} required>
-        <select value={form.usage} disabled={disabled || saved} onChange={e => onChange("usage", e.target.value)} className={inputClass}>
+        <select value={form.usage} disabled={disabled || isSavedLocked} onChange={e => onChange("usage", e.target.value)} className={inputClass}>
           <option value="">Select option</option>
           {config.usageOptions.map(o => <option key={o} value={o}>{o}</option>)}
         </select>
       </FormField>
       <FormField label={config.areaLabel} required>
-        <input type="number" value={form.area} disabled={disabled || saved} onChange={e => onChange("area", e.target.value)} className={inputClass} />
+        <input type="number" value={form.area} disabled={disabled || isSavedLocked} onChange={e => onChange("area", e.target.value)} className={inputClass} />
       </FormField>
       <FormField label="Market Value Estimate" required>
-        <input type="number" value={form.marketValue} disabled={disabled || saved} onChange={e => onChange("marketValue", e.target.value)} className={inputClass} />
+        <input type="number" value={form.marketValue} disabled={disabled || isSavedLocked} onChange={e => onChange("marketValue", e.target.value)} className={inputClass} />
       </FormField>
       <FormField label="Visit Result" required>
-        <select value={form.visitResult} disabled={disabled || saved} onChange={e => onChange("visitResult", e.target.value)} className={inputClass}>
+        <select value={form.visitResult} disabled={disabled || isSavedLocked} onChange={e => onChange("visitResult", e.target.value)} className={inputClass}>
           <option value="">Select option</option>
           <option value="Positive">Positive</option>
           <option value="Negative">Negative</option>
         </select>
       </FormField>
       <FormField label="Remarks" required>
-        <textarea rows={2} value={form.remarks} disabled={disabled || saved} onChange={e => onChange("remarks", e.target.value)} className={textareaClass} />
+        <textarea rows={2} value={form.remarks} disabled={disabled || isSavedLocked} onChange={e => onChange("remarks", e.target.value)} className={textareaClass} />
       </FormField>
 
-      <PhotoUpload block={block} title="Collateral Assets Photos" description={config.photoText} selectedFiles={selectedFiles} uploadedDocuments={uploadedDocuments} disabled={disabled || saved} onFilesChange={onFilesChange} onDeleteDocument={onDeleteDocument} deletingDocumentId={deletingDocumentId} blockLabel="Property" />
-      <VisitSaveButton label="Save Property Visit" disabled={disabled} isSaving={isSaving} onSave={onSave} saved={saved} />
+      <PhotoUpload block={block} title="Collateral Assets Photos" description={config.photoText} selectedFiles={selectedFiles} uploadedDocuments={uploadedDocuments} disabled={disabled || isSavedLocked} onFilesChange={onFilesChange} onDeleteDocument={onDeleteDocument} deletingDocumentId={deletingDocumentId} blockLabel="Property" allowExtraFiles={allowExtraPhotos} />
+      <VisitSaveButton label="Save Property Visit" updateLabel="Update Property Visit" disabled={disabled} isSaving={isSaving} onSave={onSave} saved={saved} savedLocked={isSavedLocked} />
     </div>
   );
+
 }
 
+function normalizeRoles(user) {
+  const roles = user?.roles || user?.role || [];
+
+  if (!roles) return [];
+
+  return Array.isArray(roles)
+    ? roles.map((role) => String(role).toUpperCase())
+    : [String(roles).toUpperCase()];
+}
+
+function unwrapApplicationList(response) {
+  const payload = response?.data?.data ?? response?.data ?? [];
+
+  if (Array.isArray(payload)) return payload;
+  if (Array.isArray(payload?.data)) return payload.data;
+
+  return [];
+}
+
+const VALUATION_ALLOWED_STAGES = [
+  "CM",
+  "CREDIT",
+  "VALUATION",
+];
+
+const VALUATION_ALLOWED_STATUSES = [
+  // BM approved cases
+  "BM_APPROVED",
+
+  // CM cases
+  "CM_PENDING",
+  "CM_QUERY",
+  "CM_APPROVED",
+
+  // Credit Maker cases
+  "CREDIT_MAKER_PENDING",
+  "CREDIT_MAKER_QUERY",
+  "CREDIT_MAKER_RECOMMENDED",
+  "CREDIT_MAKER_REJECTED",
+
+  // Credit Checker cases
+  "CREDIT_CHECKER_PENDING",
+  "CREDIT_CHECKER_QUERY",
+  "CREDIT_CHECKER_APPROVED",
+  "CREDIT_CHECKER_REJECTED",
+
+  // Valuation cases
+  "VALUATION_PENDING",
+  "VALUATION_QUERY",
+  "VALUATION_APPROVED",
+  "VALUATION_REJECTED",
+];
+
+const isValuationAllowedApplication = (application) => {
+  const stage = String(application?.stage || "").toUpperCase();
+  const status = String(application?.status || "").toUpperCase();
+
+  return (
+    VALUATION_ALLOWED_STAGES.includes(stage) ||
+    VALUATION_ALLOWED_STATUSES.includes(status)
+  );
+};
 /* =========================================================
    CORE COMPONENT MODULE EXPORT
 ========================================================= */
@@ -581,96 +762,243 @@ export default function FieldVisits() {
   const queryClient = useQueryClient();
   const initializedApplicationRef = useRef(null);
 
+  const { user } = useAuth();
+  const roles = normalizeRoles(user);
+
+  const isRM = roles.includes("RM");
+  const isValuation =
+    roles.includes("VALUATION") || roles.includes("VALUTION");
+
+  const canSelectApplication = isRM || isValuation;
+
   const [message, setMessage] = useState(null);
   const [visitForms, setVisitForms] = useState({});
   const [checklist, setChecklist] = useState(createInitialChecklist());
   const [selectedPhotos, setSelectedPhotos] = useState({});
 
+  const applicationsQuery = useQuery({
+    queryKey: ["field-visit-application-list", roles.join("_")],
+    queryFn: async () =>
+      rmApi.applications({
+        page: 1,
+        limit: 500,
+      }),
+    enabled: canSelectApplication,
+    retry: false,
+  });
+
+  const applicationList = useMemo(() => {
+    const rows = unwrapApplicationList(applicationsQuery.data);
+
+    if (isValuation) {
+      return rows.filter(isValuationAllowedApplication);
+    }
+
+    if (isRM) {
+      return rows;
+    }
+
+    return rows;
+  }, [applicationsQuery.data, isValuation, isRM]);
+
+  const selectedApplicationId = useMemo(() => {
+    const routeId = applicationId ? String(applicationId) : "";
+
+    if (routeId) {
+      const routeExists = applicationList.some(
+        (item) => String(item.id) === routeId,
+      );
+
+      if (routeExists) {
+        return routeId;
+      }
+    }
+
+    return applicationList?.[0]?.id
+      ? String(applicationList[0].id)
+      : "";
+  }, [applicationId, applicationList]);
+
+  const selectedApplicationSummary = useMemo(() => {
+    if (!selectedApplicationId) return null;
+
+    return applicationList.find(
+      (item) => String(item.id) === String(selectedApplicationId),
+    );
+  }, [selectedApplicationId, applicationList]);
+
+  useEffect(() => {
+    if (!canSelectApplication || applicationsQuery.isLoading) return;
+
+    if (!selectedApplicationId) {
+      if (applicationId) {
+        navigate("/field-visits", {
+          replace: true,
+        });
+      }
+
+      return;
+    }
+
+    if (String(applicationId || "") !== String(selectedApplicationId)) {
+      navigate(`/field-visits/${selectedApplicationId}`, {
+        replace: true,
+      });
+    }
+  }, [
+    canSelectApplication,
+    applicationsQuery.isLoading,
+    selectedApplicationId,
+    applicationId,
+    navigate,
+  ]);
+
+  const handleApplicationChange = (event) => {
+    const nextApplicationId = event.target.value;
+
+    setMessage(null);
+    initializedApplicationRef.current = null;
+    setVisitForms({});
+    setSelectedPhotos({});
+
+    if (!nextApplicationId) {
+      navigate("/field-visits", {
+        replace: true,
+      });
+      return;
+    }
+
+    navigate(`/field-visits/${nextApplicationId}`, {
+      replace: true,
+    });
+  };
+
+  const activeApplicationId = selectedApplicationId || applicationId || "";
+
   const { data: customerProfile, isLoading: isProfileLoading } = useQuery({
-    queryKey: ["customer-profile", applicationId],
-    queryFn: async () => unwrapResponse(await rmApi.getCustomerProfile(applicationId)),
-    enabled: !!applicationId,
+    queryKey: ["customer-profile", activeApplicationId],
+    queryFn: async () =>
+      unwrapResponse(await rmApi.getCustomerProfile(activeApplicationId)),
+    enabled: Boolean(activeApplicationId),
+    retry: false,
   });
 
   const { data: fieldVisitData, isLoading: isVisitsLoading } = useQuery({
-    queryKey: ["field-visits", applicationId],
-    queryFn: async () => unwrapResponse(await rmApi.getFieldVisits(applicationId)),
-    enabled: !!applicationId,
+    queryKey: ["field-visits", activeApplicationId],
+    queryFn: async () =>
+      unwrapResponse(await rmApi.getFieldVisits(activeApplicationId)),
+    enabled: Boolean(activeApplicationId),
+    retry: false,
   });
 
   const propertyCategory = useMemo(() => {
-    return normalizePropertyCategory(customerProfile?.propertyCategory ?? fieldVisitData?.propertyCategory);
-  }, [customerProfile, fieldVisitData]);
+    return normalizePropertyCategory(
+      customerProfile?.propertyCategory ??
+        fieldVisitData?.propertyCategory ??
+        selectedApplicationSummary?.propertyCategory,
+    );
+  }, [customerProfile, fieldVisitData, selectedApplicationSummary]);
 
   const visitBlocks = useMemo(() => {
-    return propertyCategory ? VISIT_BLOCKS_BY_PROPERTY_CATEGORY[propertyCategory] || [] : [];
+    return propertyCategory
+      ? VISIT_BLOCKS_BY_PROPERTY_CATEGORY[propertyCategory] || []
+      : [];
   }, [propertyCategory]);
 
   const { data: fieldVisitDocumentData } = useQuery({
-    queryKey: ["field-visit-documents", applicationId],
-    queryFn: async () => unwrapResponse(await rmApi.getFieldVisitDocuments(applicationId)),
-    enabled: !!applicationId,
+    queryKey: ["field-visit-documents", activeApplicationId],
+    queryFn: async () =>
+      unwrapResponse(
+        await rmApi.getFieldVisitDocuments(activeApplicationId),
+      ),
+    enabled: Boolean(activeApplicationId),
+    retry: false,
   });
 
   const fieldVisitDocuments = useMemo(() => {
     if (!fieldVisitDocumentData) return [];
-    return Array.isArray(fieldVisitDocumentData) ? fieldVisitDocumentData : fieldVisitDocumentData?.documents || [];
+
+    return Array.isArray(fieldVisitDocumentData)
+      ? fieldVisitDocumentData
+      : fieldVisitDocumentData?.documents || [];
   }, [fieldVisitDocumentData]);
 
   const documentsByBlock = useMemo(() => {
     const grouped = {};
-    for (const b of visitBlocks) grouped[b] = [];
-    for (const doc of fieldVisitDocuments) {
-      const b = getDocumentBlock(doc);
-      if (b && grouped[b]) grouped[b].push(doc);
+
+    for (const block of visitBlocks) {
+      grouped[block] = [];
     }
+
+    for (const document of fieldVisitDocuments) {
+      const block = getDocumentBlock(document);
+
+      if (block && grouped[block]) {
+        grouped[block].push(document);
+      }
+    }
+
     return grouped;
   }, [fieldVisitDocuments, visitBlocks]);
 
   const { data: workflowData, isLoading: isWorkflowLoading } = useQuery({
-    queryKey: ["rm-workflow", applicationId],
-    queryFn: async () => unwrapResponse(await rmApi.workflowStatus(applicationId)),
-    enabled: !!applicationId,
+    queryKey: ["rm-workflow", activeApplicationId],
+    queryFn: async () =>
+      unwrapResponse(await rmApi.workflowStatus(activeApplicationId)),
+    enabled: Boolean(activeApplicationId),
+    retry: false,
   });
 
-  const leadJourney = buildWorkflowTimeline(workflowData || {});
-  const workflowStatus = workflowData?.data?.data ?? {};
+  const workflowStatus =
+    workflowData?.data?.data ??
+    workflowData?.data ??
+    workflowData ??
+    {};
 
-/* --- COMPUTED BLOCKS FOR SEQUENTIAL ACCORDION FLOW --- */
+  const leadJourney = buildWorkflowTimeline(workflowStatus || {});
+
   const savedBlocks = useMemo(() => {
     const activeSet = new Set();
 
-    // 1. Properly isolate the array of completed elements from response payload
-    const actualSavedVisits = Array.isArray(fieldVisitData) 
-      ? fieldVisitData 
+    const actualSavedVisits = Array.isArray(fieldVisitData)
+      ? fieldVisitData
       : fieldVisitData?.visits || [];
 
-    // 2. Strict Check: Customer Residence (must match API string exactly)
     const hasCustomerVisitData = actualSavedVisits.some(
-      (v) => String(v?.visitType).toUpperCase() === "CUSTOMER_RESIDENCE"
+      (visit) =>
+        String(visit?.visitType).toUpperCase() === "CUSTOMER_RESIDENCE",
     );
+
     if (workflowStatus.customerVisit || hasCustomerVisitData) {
       activeSet.add(VISIT_BLOCKS.CUSTOMER_RESIDENCE);
     }
 
-    // 3. Strict Check: Business Office (must match API string exactly)
     const hasBusinessVisitData = actualSavedVisits.some(
-      (v) => String(v?.visitType).toUpperCase() === "BUSINESS_OFFICE"
+      (visit) =>
+        String(visit?.visitType).toUpperCase() === "BUSINESS_OFFICE",
     );
+
     if (workflowStatus.businessVisit || hasBusinessVisitData) {
       activeSet.add(VISIT_BLOCKS.BUSINESS_OFFICE);
     }
 
-    // 4. Strict Check: Asset Property Visit types
-    const hasPropertyVisitData = actualSavedVisits.some((v) => {
-      const type = String(v?.visitType).toUpperCase();
-      return type !== "CUSTOMER_RESIDENCE" && type !== "BUSINESS_OFFICE" && type !== "UNDEFINED";
+    const hasPropertyVisitData = actualSavedVisits.some((visit) => {
+      const type = String(visit?.visitType).toUpperCase();
+
+      return (
+        type !== "CUSTOMER_RESIDENCE" &&
+        type !== "BUSINESS_OFFICE" &&
+        type !== "UNDEFINED"
+      );
     });
-    
+
     if (workflowStatus.propertyVisit || hasPropertyVisitData) {
-      visitBlocks.forEach(b => {
-        if (b !== VISIT_BLOCKS.CUSTOMER_RESIDENCE && b !== VISIT_BLOCKS.BUSINESS_OFFICE) {
-          activeSet.add(b);
+      visitBlocks.forEach((block) => {
+        if (
+          block !== VISIT_BLOCKS.CUSTOMER_RESIDENCE &&
+          block !== VISIT_BLOCKS.BUSINESS_OFFICE
+        ) {
+          activeSet.add(block);
         }
       });
     }
@@ -678,230 +1006,521 @@ export default function FieldVisits() {
     return activeSet;
   }, [workflowStatus, visitBlocks, fieldVisitData]);
 
-  
-
   useEffect(() => {
+    if (!activeApplicationId) return;
     if (!customerProfile || !propertyCategory || isVisitsLoading) return;
-    if (initializedApplicationRef.current === String(applicationId)) return;
 
-    const saved = Array.isArray(fieldVisitData) ? fieldVisitData : fieldVisitData?.visits || [];
-    setVisitForms(mergeSavedVisits(createInitialVisitForms(customerProfile, propertyCategory), saved));
-    setSelectedPhotos(visitBlocks.reduce((res, b) => ({ ...res, [b]: [] }), {}));
-    initializedApplicationRef.current = String(applicationId);
-  }, [applicationId, customerProfile, propertyCategory, fieldVisitData, visitBlocks, isVisitsLoading]);
+    if (
+      initializedApplicationRef.current === String(activeApplicationId)
+    ) {
+      return;
+    }
+
+    const saved = Array.isArray(fieldVisitData)
+      ? fieldVisitData
+      : fieldVisitData?.visits || [];
+
+    setVisitForms(
+      mergeSavedVisits(
+        createInitialVisitForms(customerProfile, propertyCategory),
+        saved,
+      ),
+    );
+
+    setSelectedPhotos(
+      visitBlocks.reduce(
+        (result, block) => ({
+          ...result,
+          [block]: [],
+        }),
+        {},
+      ),
+    );
+
+    initializedApplicationRef.current = String(activeApplicationId);
+  }, [
+    activeApplicationId,
+    customerProfile,
+    propertyCategory,
+    fieldVisitData,
+    visitBlocks,
+    isVisitsLoading,
+  ]);
 
   const deleteDocumentMutation = useMutation({
-    mutationFn: ({ documentId }) => rmApi.deleteFieldVisitDocument(applicationId, documentId),
+    mutationFn: ({ documentId }) =>
+      rmApi.deleteFieldVisitDocument(activeApplicationId, documentId),
+
     onSuccess: () => {
-      setMessage({ type: "success", text: "Photo removed successfully." });
-      queryClient.invalidateQueries({ queryKey: ["field-visit-documents", applicationId] });
+      setMessage({
+        type: "success",
+        text: "Photo removed successfully.",
+      });
+
+      queryClient.invalidateQueries({
+        queryKey: ["field-visit-documents", activeApplicationId],
+      });
+    },
+
+    onError: (error) => {
+      setMessage({
+        type: "error",
+        text:
+          error?.response?.data?.message ||
+          error?.message ||
+          "Unable to remove photo.",
+      });
     },
   });
 
   const saveVisitMutation = useMutation({
     mutationFn: async (block) => {
-      const files = selectedPhotos[block] || [];
-      const configuredNames = DOCUMENT_NAMES[block] || [];
-      const usedNames = new Set((documentsByBlock[block] || []).map(d => d.documentName));
-      const slots = configuredNames.filter(n => !usedNames.has(n));
-
-      for (let i = 0; i < files.length; i++) {
-        const formData = new FormData();
-        formData.append("file", files[i]);
-        formData.append("visitType", API_VISIT_TYPES[block]);
-        formData.append("documentType", "PHOTO");
-        formData.append("documentSource", "FIELD_VISIT");
-        formData.append("documentName", slots[i]);
-        await rmApi.uploadFieldVisitDocument(applicationId, formData);
+      if (!activeApplicationId) {
+        throw new Error("Please select an application first.");
       }
 
-      setSelectedPhotos(curr => ({ ...curr, [block]: [] }));
-      const loc = await getBrowserLocation();
-      const form = visitForms[block];
-      const { visitDate, visitResult, remarks, propertyType, ...formData } = form;
+      const files = selectedPhotos[block] || [];
+      const configuredNames = DOCUMENT_NAMES[block] || [];
 
-  const payload = {
-  propertyCategory,
-  visit: {
-    visitType: API_VISIT_TYPES[block],
-    visitDate,
-    visitResult,
-    remarks,
-    propertyType: propertyType ?? null,
-    formData,
-    ...(loc || {}),
-  },
-};
-      return rmApi.saveFieldVisit(applicationId, payload);
+      const usedNames = new Set(
+        (documentsByBlock[block] || []).map(
+          (document) => document.documentName,
+        ),
+      );
+
+      const slots = configuredNames.filter(
+        (name) => !usedNames.has(name),
+      );
+
+      for (let index = 0; index < files.length; index += 1) {
+        const documentName =
+          slots[index] ||
+          `${API_VISIT_TYPES[block]}_${
+            isValuation ? "VALUATION_REVISIT" : "EXTRA"
+          }_${Date.now()}_${index + 1}`;
+
+        const formData = new FormData();
+
+        formData.append("file", files[index]);
+        formData.append("visitType", API_VISIT_TYPES[block]);
+        formData.append("documentType", "PHOTO");
+        formData.append(
+          "documentSource",
+          isValuation ? "VALUATION_FIELD_VISIT" : "FIELD_VISIT",
+        );
+        formData.append("documentName", documentName);
+
+        await rmApi.uploadFieldVisitDocument(
+          activeApplicationId,
+          formData,
+        );
+      }
+
+      setSelectedPhotos((current) => ({
+        ...current,
+        [block]: [],
+      }));
+
+      const location = await getBrowserLocation();
+      const form = visitForms[block] || {};
+
+      const {
+        visitDate,
+        visitResult,
+        remarks,
+        propertyType,
+        ...formData
+      } = form;
+
+      const payload = {
+        propertyCategory,
+        visit: {
+          visitType: API_VISIT_TYPES[block],
+          visitDate,
+          visitResult,
+          remarks,
+          propertyType: propertyType ?? null,
+          formData,
+          source: isValuation ? "VALUATION" : "RM",
+          ...(location || {}),
+        },
+      };
+
+      return rmApi.saveFieldVisit(activeApplicationId, payload);
     },
-onSuccess: async (response, savedBlock) => {
-  setMessage({
-    type: "success",
-    text: "Visit saved successfully.",
+
+    onSuccess: async (response, savedBlock) => {
+      setMessage({
+        type: "success",
+        text: isValuation
+          ? "Valuation visit / revisit saved successfully."
+          : "Visit saved successfully.",
+      });
+
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["field-visits", activeApplicationId],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["field-visit-documents", activeApplicationId],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["rm-workflow", activeApplicationId],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["application", activeApplicationId],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["field-visit-application-list", roles.join("_")],
+        }),
+      ]);
+
+      const result = unwrapResponse(response);
+      const data = result?.data ?? result;
+
+      const isPropertyVisit =
+        savedBlock !== VISIT_BLOCKS.CUSTOMER_RESIDENCE &&
+        savedBlock !== VISIT_BLOCKS.BUSINESS_OFFICE;
+
+      if (!isValuation && (data?.geoVerificationReady || isPropertyVisit)) {
+        navigate(
+          data?.nextRoute || `/geo-verification/${activeApplicationId}`,
+          {
+            replace: true,
+          },
+        );
+      }
+    },
+
+    onError: (error) => {
+      setMessage({
+        type: "error",
+        text:
+          error?.response?.data?.message ||
+          error?.message ||
+          "Unable to save visit.",
+      });
+    },
   });
-
-  await Promise.all([
-    queryClient.invalidateQueries({
-      queryKey: ["field-visits", applicationId],
-    }),
-    queryClient.invalidateQueries({
-      queryKey: ["field-visit-documents", applicationId],
-    }),
-    queryClient.invalidateQueries({
-      queryKey: ["rm-workflow", applicationId],
-    }),
-    queryClient.invalidateQueries({
-      queryKey: ["application", applicationId],
-    }),
-  ]);
-
-  const result = unwrapResponse(response);
-  const data = result?.data ?? result;
-
-  const isPropertyVisit =
-    savedBlock !== VISIT_BLOCKS.CUSTOMER_RESIDENCE &&
-    savedBlock !== VISIT_BLOCKS.BUSINESS_OFFICE;
-
-  if (data?.geoVerificationReady || isPropertyVisit) {
-    navigate(data?.nextRoute || `/geo-verification/${applicationId}`, {
-      replace: true,
-    });
-  }
-},
-  });
-
-  // const handleContinueJourney = () => {
-  //   if (!workflowStatus.customerVisit || !workflowStatus.businessVisit || !workflowStatus.propertyVisit) {
-  //     setMessage({ type: "error", text: "Complete all verification checkpoints down the chain first." });
-  //     return;
-  //   }
-  //   navigate(`/geo-verification/${applicationId}`, { replace: true });
-  // };
 
   const isCustomerDone = savedBlocks.has(VISIT_BLOCKS.CUSTOMER_RESIDENCE);
   const isBusinessDone = savedBlocks.has(VISIT_BLOCKS.BUSINESS_OFFICE);
 
   return (
     <div className="min-h-screen space-y-6 bg-[#f8fafc] p-4 text-slate-800 sm:p-6 lg:p-8">
-      {/* Upper Presentation Panel */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#2575fc] to-[#6a11cb] p-6 text-white shadow-xl">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-2xl font-bold tracking-tight">Field Visits Processing Pipeline</h2>
-            <p className="mt-1 text-xs text-blue-100">Application File ID: {applicationId || "N/A"}</p>
+          <div className="flex-1">
+            <h2 className="text-2xl font-bold tracking-tight">
+              {isValuation
+                ? "Valuation Field Visit / Revisit"
+                : "Field Visits Processing Pipeline"}
+            </h2>
+
+            <p className="mt-1 text-xs text-blue-100">
+              Application File ID:{" "}
+              {activeApplicationId || "Please select application"}
+            </p>
+
+            {isValuation && (
+              <p className="mt-1 text-[11px] font-bold text-blue-50">
+                Valuation role loads BM Approved and Valuation Pending cases.
+              </p>
+            )}
+
+            {selectedApplicationSummary && (
+              <p className="mt-2 text-xs font-semibold text-blue-50">
+                {selectedApplicationSummary.applicationNumber} ·{" "}
+                {selectedApplicationSummary.customerName} ·{" "}
+                {selectedApplicationSummary.mobile} ·{" "}
+                {selectedApplicationSummary.stage} /{" "}
+                {selectedApplicationSummary.status}
+              </p>
+            )}
           </div>
-          {/* <button onClick={handleContinueJourney} className="rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-extrabold text-white shadow-md hover:bg-emerald-600">
-            Continue Journey
-          </button> */}
+
+          {canSelectApplication && (
+            <div className="w-full sm:w-[460px]">
+              <label className="mb-1 block text-[10px] font-extrabold uppercase tracking-wider text-blue-100">
+                {isValuation
+                  ? "Select BM Approved / Valuation Pending Application"
+                  : "Select Application"}
+              </label>
+
+              <select
+                value={activeApplicationId || ""}
+                onChange={handleApplicationChange}
+                disabled={
+                  applicationsQuery.isLoading || applicationList.length === 0
+                }
+                className="h-11 w-full rounded-xl border border-white/20 bg-white px-4 text-sm font-bold text-slate-700 outline-none focus:ring-4 focus:ring-white/20 disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                {applicationsQuery.isLoading ? (
+                  <option value="">
+                    {isValuation
+                      ? "Loading BM Approved / Valuation Pending cases..."
+                      : "Loading applications..."}
+                  </option>
+                ) : applicationList.length === 0 ? (
+                  <option value="">
+                    {isValuation
+                      ? "No BM Approved / Valuation Pending cases found"
+                      : "No applications found"}
+                  </option>
+                ) : (
+                  <>
+                    <option value="">Select application</option>
+
+                    {applicationList.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.applicationNumber || `APP-${item.id}`} -{" "}
+                        {item.customerName || "No Name"} -{" "}
+                        {item.mobile || "No Mobile"} -{" "}
+                        {item.status || "No Status"}
+                      </option>
+                    ))}
+                  </>
+                )}
+              </select>
+            </div>
+          )}
         </div>
 
-        {/* Dynamic Workflow Bar */}
         <div className="mt-6 rounded-2xl bg-white/95 p-4 text-slate-800 backdrop-blur-sm">
           <div className="flex items-center justify-between overflow-x-auto">
-            {isWorkflowLoading ? <div className="text-xs text-slate-400">Syncing status...</div> : leadJourney.map((step, index) => (
-              <div key={index} className="flex flex-col items-center flex-1 text-center relative">
-                <div className={`h-7 w-7 rounded-full text-xs font-bold flex items-center justify-center ${step.completed ? "bg-emerald-500 text-white" : "bg-slate-200 text-slate-500"}`}>
-                  {step.completed ? "✓" : index + 1}
-                </div>
-                <p className="mt-1 text-[11px] font-semibold">{step.label}</p>
+            {isWorkflowLoading ? (
+              <div className="text-xs text-slate-400">
+                Syncing status...
               </div>
-            ))}
+            ) : (
+              leadJourney.map((step, index) => (
+                <div
+                  key={index}
+                  className="relative flex flex-1 flex-col items-center text-center"
+                >
+                  <div
+                    className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
+                      step.completed
+                        ? "bg-emerald-500 text-white"
+                        : "bg-slate-200 text-slate-500"
+                    }`}
+                  >
+                    {step.completed ? "✓" : index + 1}
+                  </div>
+
+                  <p className="mt-1 text-[11px] font-semibold">
+                    {step.label}
+                  </p>
+                </div>
+              ))
+            )}
           </div>
         </div>
       </div>
 
       {message && (
-        <div className={`p-4 text-sm font-semibold rounded-2xl border ${message.type === "success" ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-rose-50 border-rose-200 text-rose-700"}`}>
+        <div
+          className={`rounded-2xl border p-4 text-sm font-semibold ${
+            message.type === "success"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+              : "border-rose-200 bg-rose-50 text-rose-700"
+          }`}
+        >
           {message.text}
         </div>
       )}
 
-      {/* Grid Allocation Layout with Structural Control Mapping */}
-      {isProfileLoading || isVisitsLoading ? (
-        <div className="text-center py-10 font-bold text-slate-400">Loading Configuration Streams...</div>
-      ) : (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-          
-          {/* Card Module 1: Customer Residence */}
-          {visitBlocks.includes(VISIT_BLOCKS.CUSTOMER_RESIDENCE) && (
-            <CustomerResidenceCard
-              form={visitForms[VISIT_BLOCKS.CUSTOMER_RESIDENCE] || {}}
-              selectedFiles={selectedPhotos[VISIT_BLOCKS.CUSTOMER_RESIDENCE] || []}
-              uploadedDocuments={documentsByBlock[VISIT_BLOCKS.CUSTOMER_RESIDENCE] || []}
-              disabled={saveVisitMutation.isPending}
-              onChange={(f, v) => setVisitForms(c => ({ ...c, [VISIT_BLOCKS.CUSTOMER_RESIDENCE]: { ...c[VISIT_BLOCKS.CUSTOMER_RESIDENCE], [f]: v } }))}
-              onFilesChange={(files) => setSelectedPhotos(c => ({ ...c, [VISIT_BLOCKS.CUSTOMER_RESIDENCE]: files }))}
-              onDeleteDocument={(docId) => deleteDocumentMutation.mutate({ documentId: docId })}
-              deletingDocumentId={deleteDocumentMutation.variables?.documentId}
-              onSave={() => saveVisitMutation.mutate(VISIT_BLOCKS.CUSTOMER_RESIDENCE)}
-              isSaving={saveVisitMutation.isPending && saveVisitMutation.variables === VISIT_BLOCKS.CUSTOMER_RESIDENCE}
-              saved={isCustomerDone}
-              isTranslucent={false}
-            />
-          )}
+      {!activeApplicationId && (
+        <div className="rounded-2xl border border-blue-100 bg-white p-8 text-center shadow-sm">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
+            <FaCamera size={22} />
+          </div>
 
-          {/* Card Module 2: Business Workspace Verification */}
-          {visitBlocks.includes(VISIT_BLOCKS.BUSINESS_OFFICE) && (
-            <BusinessOfficeCard
-              form={visitForms[VISIT_BLOCKS.BUSINESS_OFFICE] || {}}
-              selectedFiles={selectedPhotos[VISIT_BLOCKS.BUSINESS_OFFICE] || []}
-              uploadedDocuments={documentsByBlock[VISIT_BLOCKS.BUSINESS_OFFICE] || []}
-              disabled={saveVisitMutation.isPending || !isCustomerDone}
-              onChange={(f, v) => setVisitForms(c => ({ ...c, [VISIT_BLOCKS.BUSINESS_OFFICE]: { ...c[VISIT_BLOCKS.BUSINESS_OFFICE], [f]: v } }))}
-              onFilesChange={(files) => setSelectedPhotos(c => ({ ...c, [VISIT_BLOCKS.BUSINESS_OFFICE]: files }))}
-              onDeleteDocument={(docId) => deleteDocumentMutation.mutate({ documentId: docId })}
-              deletingDocumentId={deleteDocumentMutation.variables?.documentId}
-              onSave={() => saveVisitMutation.mutate(VISIT_BLOCKS.BUSINESS_OFFICE)}
-              isSaving={saveVisitMutation.isPending && saveVisitMutation.variables === VISIT_BLOCKS.BUSINESS_OFFICE}
-              saved={isBusinessDone}
-              isTranslucent={!isCustomerDone}
-            />
-          )}
+          <h3 className="mt-4 text-lg font-extrabold text-slate-800">
+            Select application to start visit upload
+          </h3>
 
-          {/* Card Module 3: Structural Real Estate Assets Verification */}
-          {(() => {
-            const block = visitBlocks.find(b => b !== VISIT_BLOCKS.CUSTOMER_RESIDENCE && b !== VISIT_BLOCKS.BUSINESS_OFFICE);
-            if (!block) return null;
-            return (
-              <PropertyVisitCard
-                block={block}
-                form={visitForms[block] || {}}
-                propertyCategory={propertyCategory}
-                selectedFiles={selectedPhotos[block] || []}
-                uploadedDocuments={documentsByBlock[block] || []}
-                disabled={saveVisitMutation.isPending || !isBusinessDone}
-                onChange={(f, v) => setVisitForms(c => ({ ...c, [block]: { ...c[block], [f]: v } }))}
-                onFilesChange={(files) => setSelectedPhotos(c => ({ ...c, [block]: files }))}
-                onDeleteDocument={(docId) => deleteDocumentMutation.mutate({ documentId: docId })}
-                deletingDocumentId={deleteDocumentMutation.variables?.documentId}
-                onSave={() => saveVisitMutation.mutate(block)}
-                isSaving={saveVisitMutation.isPending && saveVisitMutation.variables === block}
-                saved={savedBlocks.has(block)}
-                isTranslucent={!isBusinessDone}
-              />
-            );
-          })()}
-
+          <p className="mx-auto mt-2 max-w-lg text-sm font-medium text-slate-500">
+            {isValuation
+              ? "Valuation role will show BM Approved and Valuation Pending cases only."
+              : "Select an application from the header dropdown. Customer, business and property visit sections will load automatically."}
+          </p>
         </div>
       )}
 
-      {/* Compliance Field Controls Section */}
-      {/* {propertyCategory && (
-        <div className="space-y-4 rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
-          <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">Internal Checklist Controls</h3>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {CHECKLIST_ITEMS.map(item => (
-              <label key={item.key} className="flex items-start gap-3 rounded-xl bg-slate-50 p-3 text-xs cursor-pointer">
-                <input type="checkbox" checked={checklist[item.key] || false} onChange={e => setChecklist(c => ({ ...c, [item.key]: e.target.checked }))} className="mt-0.5 h-4 w-4 text-blue-600 rounded" />
-                <div>
-                  <div className="font-bold text-slate-800">{item.label}</div>
-                  <div className="text-[10px] text-slate-400">{item.desc}</div>
-                </div>
-              </label>
-            ))}
-          </div>
+      {activeApplicationId && (isProfileLoading || isVisitsLoading) ? (
+        <div className="py-10 text-center font-bold text-slate-400">
+          Loading Configuration Streams...
         </div>
-      )} */}
+      ) : activeApplicationId ? (
+        <>
+          {!propertyCategory && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-800">
+              Property category is missing. Please update customer profile
+              property category first.
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+            {visitBlocks.includes(VISIT_BLOCKS.CUSTOMER_RESIDENCE) && (
+              <CustomerResidenceCard
+                form={visitForms[VISIT_BLOCKS.CUSTOMER_RESIDENCE] || {}}
+                selectedFiles={
+                  selectedPhotos[VISIT_BLOCKS.CUSTOMER_RESIDENCE] || []
+                }
+                uploadedDocuments={
+                  documentsByBlock[VISIT_BLOCKS.CUSTOMER_RESIDENCE] || []
+                }
+                disabled={saveVisitMutation.isPending}
+                allowSavedEdit={isValuation}
+                allowExtraPhotos={isValuation}
+                onChange={(field, value) =>
+                  setVisitForms((current) => ({
+                    ...current,
+                    [VISIT_BLOCKS.CUSTOMER_RESIDENCE]: {
+                      ...current[VISIT_BLOCKS.CUSTOMER_RESIDENCE],
+                      [field]: value,
+                    },
+                  }))
+                }
+                onFilesChange={(files) =>
+                  setSelectedPhotos((current) => ({
+                    ...current,
+                    [VISIT_BLOCKS.CUSTOMER_RESIDENCE]: files,
+                  }))
+                }
+                onDeleteDocument={(documentId) =>
+                  deleteDocumentMutation.mutate({
+                    documentId,
+                  })
+                }
+                deletingDocumentId={
+                  deleteDocumentMutation.variables?.documentId
+                }
+                onSave={() =>
+                  saveVisitMutation.mutate(
+                    VISIT_BLOCKS.CUSTOMER_RESIDENCE,
+                  )
+                }
+                isSaving={
+                  saveVisitMutation.isPending &&
+                  saveVisitMutation.variables ===
+                    VISIT_BLOCKS.CUSTOMER_RESIDENCE
+                }
+                saved={isCustomerDone}
+                isTranslucent={false}
+              />
+            )}
+
+            {visitBlocks.includes(VISIT_BLOCKS.BUSINESS_OFFICE) && (
+              <BusinessOfficeCard
+                form={visitForms[VISIT_BLOCKS.BUSINESS_OFFICE] || {}}
+                selectedFiles={
+                  selectedPhotos[VISIT_BLOCKS.BUSINESS_OFFICE] || []
+                }
+                uploadedDocuments={
+                  documentsByBlock[VISIT_BLOCKS.BUSINESS_OFFICE] || []
+                }
+                disabled={
+                  saveVisitMutation.isPending ||
+                  (!isValuation && !isCustomerDone)
+                }
+                allowSavedEdit={isValuation}
+                allowExtraPhotos={isValuation}
+                onChange={(field, value) =>
+                  setVisitForms((current) => ({
+                    ...current,
+                    [VISIT_BLOCKS.BUSINESS_OFFICE]: {
+                      ...current[VISIT_BLOCKS.BUSINESS_OFFICE],
+                      [field]: value,
+                    },
+                  }))
+                }
+                onFilesChange={(files) =>
+                  setSelectedPhotos((current) => ({
+                    ...current,
+                    [VISIT_BLOCKS.BUSINESS_OFFICE]: files,
+                  }))
+                }
+                onDeleteDocument={(documentId) =>
+                  deleteDocumentMutation.mutate({
+                    documentId,
+                  })
+                }
+                deletingDocumentId={
+                  deleteDocumentMutation.variables?.documentId
+                }
+                onSave={() =>
+                  saveVisitMutation.mutate(VISIT_BLOCKS.BUSINESS_OFFICE)
+                }
+                isSaving={
+                  saveVisitMutation.isPending &&
+                  saveVisitMutation.variables ===
+                    VISIT_BLOCKS.BUSINESS_OFFICE
+                }
+                saved={isBusinessDone}
+                isTranslucent={!isValuation && !isCustomerDone}
+              />
+            )}
+
+            {(() => {
+              const block = visitBlocks.find(
+                (item) =>
+                  item !== VISIT_BLOCKS.CUSTOMER_RESIDENCE &&
+                  item !== VISIT_BLOCKS.BUSINESS_OFFICE,
+              );
+
+              if (!block) return null;
+
+              return (
+                <PropertyVisitCard
+                  block={block}
+                  form={visitForms[block] || {}}
+                  propertyCategory={propertyCategory}
+                  selectedFiles={selectedPhotos[block] || []}
+                  uploadedDocuments={documentsByBlock[block] || []}
+                  disabled={
+                    saveVisitMutation.isPending ||
+                    (!isValuation && !isBusinessDone)
+                  }
+                  allowSavedEdit={isValuation}
+                  allowExtraPhotos={isValuation}
+                  onChange={(field, value) =>
+                    setVisitForms((current) => ({
+                      ...current,
+                      [block]: {
+                        ...current[block],
+                        [field]: value,
+                      },
+                    }))
+                  }
+                  onFilesChange={(files) =>
+                    setSelectedPhotos((current) => ({
+                      ...current,
+                      [block]: files,
+                    }))
+                  }
+                  onDeleteDocument={(documentId) =>
+                    deleteDocumentMutation.mutate({
+                      documentId,
+                    })
+                  }
+                  deletingDocumentId={
+                    deleteDocumentMutation.variables?.documentId
+                  }
+                  onSave={() => saveVisitMutation.mutate(block)}
+                  isSaving={
+                    saveVisitMutation.isPending &&
+                    saveVisitMutation.variables === block
+                  }
+                  saved={savedBlocks.has(block)}
+                  isTranslucent={!isValuation && !isBusinessDone}
+                />
+              );
+            })()}
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }

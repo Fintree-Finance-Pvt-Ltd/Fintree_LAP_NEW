@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ServeStaticModule } from '@nestjs/serve-static';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ScheduleModule } from '@nestjs/schedule';
 import { join } from 'path';
 
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
@@ -24,6 +25,7 @@ import { BmModule } from './modules/bm/bm.module';
 import { ChargesReceiptsModule } from './modules/charges-receipts/charges-receipts.module';
 import { CoApplicantsModule } from './modules/co-applicants/co-applicants.module';
 import { ContactPersonsModule } from './modules/contact-persons/contact-persons.module';
+import { FamilyMembersModule } from './modules/family-members/family-members.module';
 import { CustomerProfilesModule } from './modules/customer-profiles/customer-profiles.module';
 import { DashboardsModule } from './modules/dashboards/dashboards.module';
 import { DocumentsModule } from './modules/documents/documents.module';
@@ -35,6 +37,19 @@ import { UsersModule } from './modules/users/users.module';
 import { VarificationModule } from './modules/varification/varification.module';
 import { FieldVisitsModule } from './modules/visits/field-visits.module';
 import { WorkflowModule } from './modules/workflow/workflow.module';
+import { CreditModule } from './modules/credit/credit.module';
+import { ValuationModule } from './modules/valuation/valuation.module';
+import { LegalModule } from './modules/legal/legal.module';
+import { OpsModule } from './modules/operation/ops.module';
+import { LmsModule } from './modules/lms/lms.module';
+
+import { PartnerModule } from './modules/partners/partner.module';
+import { HubModule } from './modules/admin/hub/hub.module';
+import { SpokesModule } from './modules/admin/spokes/spokes.module';
+import { AttendanceModule } from './modules/attendance/attendance.module';
+import { LeavesModule } from './modules/leaves/leaves.module';
+import { ClaimsModule } from './modules/claims/claims.module';
+
 
 @Module({
   imports: [
@@ -47,6 +62,7 @@ import { WorkflowModule } from './modules/workflow/workflow.module';
       rootPath: join(process.cwd(), 'uploads'), // Resolves to C:/Fintree_LAP_NEW/backend/uploads
       serveRoot: '/uploads',
       serveStaticOptions: {
+        index: false,
         setHeaders: (res) => {
           res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
           res.setHeader('Access-Control-Allow-Origin', '*');
@@ -54,6 +70,7 @@ import { WorkflowModule } from './modules/workflow/workflow.module';
       },
     }),
     TypeOrmModule.forRootAsync({ useFactory: databaseConfig }),
+    ScheduleModule.forRoot(),
     AuthModule,
     OtpModule,
     UsersModule,
@@ -63,8 +80,10 @@ import { WorkflowModule } from './modules/workflow/workflow.module';
     AuditModule,
     ApplicationsModule,
     CustomerProfilesModule,
+    CreditModule,
     ContactPersonsModule,
     CoApplicantsModule,
+    FamilyMembersModule,
     DocumentsModule,
     WorkflowModule,
     NotificationsModule,
@@ -73,7 +92,19 @@ import { WorkflowModule } from './modules/workflow/workflow.module';
     GeoModule,
     VarificationModule,
     ChargesReceiptsModule,
+    ValuationModule,
+    LegalModule,
+    LmsModule,
+    PartnerModule,
     
+    OpsModule,
+    
+    HubModule,
+    
+    SpokesModule,
+    AttendanceModule,
+    LeavesModule,
+    ClaimsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: RateLimitGuard },

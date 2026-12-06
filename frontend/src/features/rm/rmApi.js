@@ -133,6 +133,9 @@ verifyGst: (payload) =>
 // For Aadhaar KYC
   initAadhaarKyc: (payload) =>
   apiClient.post("/aadhaar/init", payload),
+
+  getAadhaarKycStatus: (applicationId) =>
+  apiClient.get(`/aadhaar/status/${applicationId}`),
   
   // =========================
   // OTP
@@ -173,6 +176,26 @@ verifyGst: (payload) =>
 
   deleteContactPerson: (id) =>
     apiClient.delete(`/contact-persons/${id}`),
+
+  // =========================
+  // FAMILY MEMBERS
+  // =========================
+  createFamilyMember: (payload) =>
+    apiClient.post("/family-members", payload),
+
+  getFamilyMembers: (applicationId) =>
+    apiClient.get(`/family-members/${applicationId}`),
+
+  updateFamilyMember: (id, payload) =>
+    apiClient.put(`/family-members/${id}`, payload),
+
+  deleteFamilyMember: (id) =>
+    apiClient.delete(`/family-members/${id}`),
+
+  saveFamilyMembersBulk: (applicationId, familyMembersArray) =>
+    apiClient.post(`/family-members/bulk/${applicationId}`, {
+      familyMembers: familyMembersArray,
+    }),
 
 
   // =========================
@@ -272,11 +295,7 @@ verifyGst: (payload) =>
   // =========================
   // WORKFLOW TRANSITIONS
   // =========================
-  submitToBm: (applicationId, payload) =>
-    apiClient.post(
-      `/applications/${applicationId}/transitions`,
-      payload,
-    ),
+
 
   transitionApplication: (applicationId, payload) =>
     apiClient.post(
@@ -317,6 +336,32 @@ verifyGst: (payload) =>
         },
       },
     ),
+
+
+
+verifyCoApplicantPan: (coApplicantId, payload) =>
+  apiClient.post(`/co-applicants/${coApplicantId}/pan/verify`, payload),
+
+sendCoApplicantMobileOtp: (coApplicantId, payload) =>
+  apiClient.post(`/co-applicants/${coApplicantId}/mobile/send-otp`, payload),
+
+verifyCoApplicantMobileOtp: (coApplicantId, payload) =>
+  apiClient.post(`/co-applicants/${coApplicantId}/mobile/verify-otp`, payload),
+
+sendCoApplicantEmailOtp: (coApplicantId, payload) =>
+  apiClient.post(`/co-applicants/${coApplicantId}/email/send-otp`, payload),
+
+verifyCoApplicantEmailOtp: (coApplicantId, payload) =>
+  apiClient.post(`/co-applicants/${coApplicantId}/email/verify-otp`, payload),
+
+initCoApplicantAadhaar: (coApplicantId, payload = {}) =>
+  apiClient.post(`/co-applicants/${coApplicantId}/aadhaar/init`, payload),
+
+getCoApplicantAadhaarStatus: (coApplicantId) =>
+  apiClient.get(`/co-applicants/${coApplicantId}/aadhaar/status`),
+
+
+
 // =========================
 // CHARGES & RECEIPTS
 // =========================
@@ -403,9 +448,19 @@ deleteChargeReceipt: (chargeId) =>
     `/charges-receipts/application/${applicationId}/payment-link`,
   ),
   
-  submitToBm: (applicationId) =>
-  apiClient.patch(
-    `/applications/${applicationId}/submit-to-bm`,
+submitToBm: (applicationId) =>
+  apiClient.post(`/applications/${applicationId}/submit-to-bm`),
+
+submitToCm: (applicationId) =>
+  apiClient.post(`/applications/${applicationId}/submit-to-cm`),
+
+submitToCredit: (
+  applicationId,
+  payload = {},
+) =>
+  apiClient.post(
+    `/applications/${applicationId}/submit-to-credit`,
+    payload,
   ),
   
   createLapPaymentLink: (applicationId, payload) =>

@@ -1,131 +1,64 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
-
+import { useAttendance } from "../../../context/AttendanceContext.jsx";
+import { getDocumentUrl } from "../../../utils/fileUrl.js";
+import ScheduleFollowUpModal from "../components/ScheduleFollowUpModal.jsx";
 import { rmApi } from "../rmApi.js";
+import { buildWorkflowTimeline, PROPERTY_TYPE } from "../rmUtils.js";
+
+// Extracted Constants & Utils
 import {
-  buildWorkflowTimeline,
-  formatCurrency,
-  PROPERTY_CATEGORY,
-  PROPERTY_TYPE,
-} from "../rmUtils.js";
+  CONSENT_TEXT,
+  emptyCoApplicantForm,
+  emptyForm,
+  NATURE_OF_BUSINESS_OPTIONS,
+  STEPS,
+} from "../components/create-lead/constants/createLeadConstants.js";
 
-const emptyForm = {
-  customerName: "",
-  mobileNumber: "",
-  emailId: "",
-  panNumber: "",
-  aadhaarNumber: "",
-  occupation: "SELF_EMPLOYED",
-  businessName: "",
-  gstNumber: "",
-  propertyCategory: "Residential",
-  propertyType: PROPERTY_TYPE.Residential?.[0] || "Independent House",
-  propertyValue: "",
-  propertyAddress: "",
-  city: "",
-  state: "",
-  pinCode: "",
-};
+import {
+  normalizePropertyCategory,
+  normalizePropertyType,
+  toBoolean,
+  unwrapResponse,
+} from "../components/create-lead/utils/createLeadUtils.js";
 
-const emptyCoApplicantForm = {
-  name: "",
-  mobile: "",
-  email: "",
-  panNumber: "",
-  aadhaarNumber: "",
-  relationship: "",
-  occupation: "",
-  monthlyIncome: "",
-};
-
-
-const CONSENT_TEXT =
-  "I hereby provide my consent to Fintree Finance Private Limited to verify my mobile number and process my information for the loan application.";
-
-const unwrapResponse = (response) => {
-  if (response?.data !== undefined) {
-    return response.data;
-  }
-  return response ?? {};
-};
-
-const toBoolean = (value) =>
-  value === true ||
-  value === 1 ||
-  value === "1" ||
-  String(value).toLowerCase() === "true";
-
-const normalizePropertyCategory = (value) => {
-  const normalized = String(value || "").trim().toLowerCase();
-  const categories = {
-    residential: "Residential",
-    commercial: "Commercial",
-    industrial: "Industrial",
-    "land / plot": "Land / Plot",
-    "land/plot": "Land / Plot",
-    land: "Land / Plot",
-    plot: "Land / Plot",
-  };
-  return categories[normalized] || "Residential";
-};
-
-const normalizePropertyType = (value, category) => {
-  const propertyType = String(value || "").trim();
-  if (!propertyType) {
-    return PROPERTY_TYPE[category]?.[0] || "";
-  }
-  const escapedCategory = String(category).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return propertyType.replace(new RegExp(`^${escapedCategory}\\s*-\\s*`, "i"), "").trim();
-};
-
-function Section({ title, children }) {
-  return (
-    <div className="bg-white rounded-xl border border-slate-200/80 p-6 md:p-8 shadow-xs space-y-6">
-      <div className="border-b border-slate-100 pb-3">
-        <div className="flex items-center gap-2">
-          <span className="h-4 w-1.5 bg-blue-600 rounded-full" />
-          <h3 className="text-sm font-bold tracking-wide text-slate-900">
-            {title}
-          </h3>
-        </div>
-      </div>
-      <div className="grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
-        {children}
-      </div>
-    </div>
-  );
-}
-
-function Field({ label, children, ...props }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label className="text-xs font-semibold text-slate-700">
-        {label}
-      </label>
-      {children ? (
-        children
-      ) : (
-        <input
-          {...props}
-          className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-xs outline-none transition-all placeholder:text-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
-        />
-      )}
-    </div>
-  );
-}
+// Extracted UI & Step Components
+import Step1BasicInfo from "../components/create-lead/steps/Step1BasicInfo.jsx";
+import Step2AdditionalDetails from "../components/create-lead/steps/Step2AdditionalDetails.jsx";
+import Step3CoApplicants from "../components/create-lead/steps/Step3CoApplicants.jsx";
+import Step4CollateralDetails from "../components/create-lead/steps/Step4CollateralDetails.jsx";
+import Step5Attachments from "../components/create-lead/steps/Step5Attachments.jsx";
+import Step6ReviewSubmit from "../components/create-lead/steps/Step6ReviewSubmit.jsx";
+import CreateLeadFooter from "../components/create-lead/ui/CreateLeadFooter.jsx";
+import CreateLeadStepper from "../components/create-lead/ui/CreateLeadStepper.jsx";
 
 export default function CreateLead() {
   const { applicationId } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const location = useLocation();
+  const [currentStep, setCurrentStep] = useState(1);
+
+  const { isWorkStarted, setShowStartModal } = useAttendance();
+  const [followUpModalOpen, setFollowUpModalOpen] = useState(false);
+  const [followUpData, setFollowUpData] = useState({
+    nextFollowUpDate: "",
+    followUpTime: "10:00 AM",
+    followUpNotes: "",
+    followUpStatus: "PENDING",
+  });
 
   const [customerPhotoFile, setCustomerPhotoFile] = useState(null);
 
   const [createdApplicationId, setCreatedApplicationId] = useState(null);
 
-  const photoApplicationId = createdApplicationId ?? applicationId;
+  const currentApplicationId = createdApplicationId ?? applicationId;
+  const photoApplicationId = currentApplicationId;
+
+  const aadhaarCooldownKey = currentApplicationId
+    ? `aadhaar_link_cooldown_${currentApplicationId}`
+    : null;
 
   const applicantDocumentsQuery = useQuery({
     queryKey: ["rm-documents", photoApplicationId],
@@ -204,54 +137,7 @@ export default function CreateLead() {
   }, [uploadedDocuments]);
 
   const getDocumentImageUrl = (document) => {
-    if (!document) return "";
-
-    const directUrl =
-      document.fileUrl ||
-      document.documentUrl ||
-      document.url;
-
-    if (directUrl) {
-      return directUrl;
-    }
-
-    const rawPath =
-      document.filePath ||
-      document.file_path ||
-      document.fileName ||
-      document.file_name ||
-      "";
-
-    if (!rawPath) {
-      return "";
-    }
-
-    const normalizedPath = String(rawPath).replace(/\\/g, "/");
-
-    if (normalizedPath.startsWith("http")) {
-      return normalizedPath;
-    }
-
-    const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || "";
-    let uploadBaseUrl = "";
-
-    try {
-      uploadBaseUrl = apiBaseUrl ? new URL(apiBaseUrl).origin : "";
-    } catch {
-      uploadBaseUrl = "";
-    }
-
-    if (!uploadBaseUrl) {
-      uploadBaseUrl = "http://localhost:9000";
-    }
-
-    const uploadsIndex = normalizedPath.toLowerCase().indexOf("uploads/");
-
-    if (uploadsIndex >= 0) {
-      return `${uploadBaseUrl}/${normalizedPath.slice(uploadsIndex)}`;
-    }
-
-    return `${uploadBaseUrl}/uploads/documents/${normalizedPath.replace(/^\/+/, "")}`;
+    return getDocumentUrl(document);
   };
 
   const applicantPhotoUrl = getDocumentImageUrl(applicantPhotoDocument);
@@ -267,22 +153,520 @@ export default function CreateLead() {
 
     window.open(applicantPhotoUrl, "_blank", "noopener,noreferrer");
   };
-  const [consentAccepted, setConsentAccepted] = useState(false);
+
+  const applicantPanDocument = useMemo(() => {
+    const matchedPans = uploadedDocuments.filter((doc) => {
+      const documentName = normalizeDocumentValue(
+        doc.documentName || doc.document_name,
+      );
+      const documentType = normalizeDocumentValue(
+        doc.documentType || doc.document_type,
+      );
+      return documentName.includes("PAN") || documentType.includes("PAN");
+    });
+
+    return matchedPans[0] || null;
+  }, [uploadedDocuments]);
+
+  const applicantPanUrl = getDocumentImageUrl(applicantPanDocument);
+  const isApplicantPanUploaded = Boolean(applicantPanDocument);
+
+  const handleViewApplicantPan = () => {
+    if (!applicantPanUrl) {
+      setMessageType("error");
+      setMessage("PAN card file is not available.");
+      return;
+    }
+
+    window.open(applicantPanUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const applicantAadhaarDocument = useMemo(() => {
+    const matchedAadhaars = uploadedDocuments.filter((doc) => {
+      const documentName = normalizeDocumentValue(
+        doc.documentName || doc.document_name,
+      );
+      const documentType = normalizeDocumentValue(
+        doc.documentType || doc.document_type,
+      );
+      return (
+        documentName.includes("AADHAAR") ||
+        documentName.includes("AADHAR") ||
+        documentType.includes("AADHAAR") ||
+        documentType.includes("AADHAR")
+      );
+    });
+
+    return matchedAadhaars[0] || null;
+  }, [uploadedDocuments]);
+
+  const applicantAadhaarUrl = getDocumentImageUrl(applicantAadhaarDocument);
+  const isApplicantAadhaarUploaded = Boolean(applicantAadhaarDocument);
+
+  const handleViewApplicantAadhaar = () => {
+    if (!applicantAadhaarUrl) {
+      setMessageType("error");
+      setMessage("Aadhaar document file is not available.");
+      return;
+    }
+
+    window.open(applicantAadhaarUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const applicantUdyamDocument = useMemo(() => {
+    const matched = uploadedDocuments.filter((doc) => {
+      const documentName = normalizeDocumentValue(
+        doc.documentName || doc.document_name,
+      );
+      const documentType = normalizeDocumentValue(
+        doc.documentType || doc.document_type,
+      );
+      return (
+        documentName.includes("UDYAM") ||
+        documentType.includes("UDYAM") ||
+        documentName.includes("MSME") ||
+        documentType.includes("MSME")
+      );
+    });
+
+    return matched[0] || null;
+  }, [uploadedDocuments]);
+
+  const applicantUdyamUrl = getDocumentImageUrl(applicantUdyamDocument);
+  const isApplicantUdyamUploaded = Boolean(applicantUdyamDocument);
+
+  const handleViewApplicantUdyam = () => {
+    if (!applicantUdyamUrl) {
+      setMessageType("error");
+      setMessage("UDYAM Certificate file is not available.");
+      return;
+    }
+
+    window.open(applicantUdyamUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const applicantBusinessLicenseDocument = useMemo(() => {
+    const matched = uploadedDocuments.filter((doc) => {
+      const documentName = normalizeDocumentValue(
+        doc.documentName || doc.document_name,
+      );
+      const documentType = normalizeDocumentValue(
+        doc.documentType || doc.document_type,
+      );
+      return (
+        documentName.includes("BUSINESS_LICENSE") ||
+        documentType.includes("BUSINESS_LICENSE") ||
+        documentName.includes("BUSINESS LICENSE") ||
+        documentName.includes("BUSINESS_LICENCE") ||
+        documentName.includes("BUSINESS LICENCE") ||
+        documentName.includes("TRADE_LICENSE") ||
+        documentName.includes("TRADE LICENSE") ||
+        documentName.includes("SHOP_ACT") ||
+        documentName.includes("SHOP ACT") ||
+        documentName.includes("GUMASTA") ||
+        documentName.includes("LICENSE") ||
+        documentName.includes("LICENCE") ||
+        documentType.includes("LICENSE") ||
+        documentType.includes("LICENCE")
+      );
+    });
+
+    return matched[0] || null;
+  }, [uploadedDocuments]);
+
+  const applicantBusinessLicenseUrl = getDocumentImageUrl(
+    applicantBusinessLicenseDocument,
+  );
+  const isApplicantBusinessLicenseUploaded = Boolean(
+    applicantBusinessLicenseDocument,
+  );
+
+  const handleViewApplicantBusinessLicense = () => {
+    if (!applicantBusinessLicenseUrl) {
+      setMessageType("error");
+      setMessage("Business License file is not available.");
+      return;
+    }
+
+    window.open(applicantBusinessLicenseUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const applicantAddressProofDocument = useMemo(() => {
+    const matched = uploadedDocuments.filter((doc) => {
+      const documentName = normalizeDocumentValue(
+        doc.documentName || doc.document_name,
+      );
+      const documentType = normalizeDocumentValue(
+        doc.documentType || doc.document_type,
+      );
+      return (
+        documentName.includes("ADDRESS_PROOF") ||
+        documentType.includes("ADDRESS_PROOF") ||
+        documentName.includes("ADDRESS PROOF") ||
+        documentType.includes("ADDRESS PROOF") ||
+        documentName.includes("ELECTRICITY_BILL") ||
+        documentName.includes("VOTER") ||
+        documentName.includes("PASSPORT")
+      );
+    });
+
+    return matched[0] || null;
+  }, [uploadedDocuments]);
+
+  const applicantAddressProofUrl = getDocumentImageUrl(
+    applicantAddressProofDocument,
+  );
+  const isApplicantAddressProofUploaded = Boolean(
+    applicantAddressProofDocument,
+  );
+
+  const handleViewApplicantAddressProof = () => {
+    if (!applicantAddressProofUrl) {
+      setMessageType("error");
+      setMessage("Address Proof file is not available.");
+      return;
+    }
+
+    window.open(applicantAddressProofUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const applicantBankStatementDocument = useMemo(() => {
+    const matched = uploadedDocuments.filter((doc) => {
+      const documentName = normalizeDocumentValue(
+        doc.documentName || doc.document_name,
+      );
+      const documentType = normalizeDocumentValue(
+        doc.documentType || doc.document_type,
+      );
+      return (
+        documentName.includes("BANK_STATEMENT") ||
+        documentType.includes("BANK_STATEMENT") ||
+        documentName.includes("BANK STATEMENT") ||
+        documentType.includes("BANK STATEMENT") ||
+        documentName.includes("BANK_PASSBOOK") ||
+        documentName.includes("PASSBOOK")
+      );
+    });
+
+    return matched[0] || null;
+  }, [uploadedDocuments]);
+
+  const applicantBankStatementUrl = getDocumentImageUrl(
+    applicantBankStatementDocument,
+  );
+  const isApplicantBankStatementUploaded = Boolean(
+    applicantBankStatementDocument,
+  );
+
+  const handleViewApplicantBankStatement = () => {
+    if (!applicantBankStatementUrl) {
+      setMessageType("error");
+      setMessage("Bank Statement file is not available.");
+      return;
+    }
+
+    window.open(applicantBankStatementUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const applicantIncomeProofDocument = useMemo(() => {
+    const matched = uploadedDocuments.filter((doc) => {
+      const documentName = normalizeDocumentValue(
+        doc.documentName || doc.document_name,
+      );
+      const documentType = normalizeDocumentValue(
+        doc.documentType || doc.document_type,
+      );
+      return (
+        documentName.includes("INCOME_PROOF") ||
+        documentType.includes("INCOME_PROOF") ||
+        documentName.includes("INCOME PROOF") ||
+        documentType.includes("INCOME PROOF") ||
+        documentName.includes("SALARY_SLIP") ||
+        documentName.includes("SALARY SLIP") ||
+        documentName.includes("ITR") ||
+        documentType.includes("ITR") ||
+        documentName.includes("FORM 16")
+      );
+    });
+
+    return matched[0] || null;
+  }, [uploadedDocuments]);
+
+  const applicantIncomeProofUrl = getDocumentImageUrl(
+    applicantIncomeProofDocument,
+  );
+  const isApplicantIncomeProofUploaded = Boolean(applicantIncomeProofDocument);
+
+  const handleViewApplicantIncomeProof = () => {
+    if (!applicantIncomeProofUrl) {
+      setMessageType("error");
+      setMessage("Income Proof file is not available.");
+      return;
+    }
+
+    window.open(applicantIncomeProofUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const applicantBusinessProofDocument = useMemo(() => {
+    const matched = uploadedDocuments.filter((doc) => {
+      const documentName = normalizeDocumentValue(
+        doc.documentName || doc.document_name,
+      );
+      const documentType = normalizeDocumentValue(
+        doc.documentType || doc.document_type,
+      );
+      return (
+        documentName.includes("BUSINESS_PROOF") ||
+        documentType.includes("BUSINESS_PROOF") ||
+        documentName.includes("BUSINESS PROOF") ||
+        documentType.includes("BUSINESS PROOF") ||
+        documentName.includes("BUSINESS_LICENSE") ||
+        documentType.includes("BUSINESS_LICENSE") ||
+        documentName.includes("GST_CERTIFICATE") ||
+        documentName.includes("GST")
+      );
+    });
+
+    return matched[0] || null;
+  }, [uploadedDocuments]);
+
+  const applicantBusinessProofUrl = getDocumentImageUrl(
+    applicantBusinessProofDocument,
+  );
+  const isApplicantBusinessProofUploaded = Boolean(
+    applicantBusinessProofDocument,
+  );
+
+  const handleViewApplicantBusinessProof = () => {
+    if (!applicantBusinessProofUrl) {
+      setMessageType("error");
+      setMessage("Business Proof file is not available.");
+      return;
+    }
+
+    window.open(applicantBusinessProofUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const applicantSaleDeedDocument = useMemo(() => {
+    const matched = uploadedDocuments.filter((doc) => {
+      const documentName = normalizeDocumentValue(
+        doc.documentName || doc.document_name,
+      );
+      const documentType = normalizeDocumentValue(
+        doc.documentType || doc.document_type,
+      );
+      return (
+        documentName.includes("SALE_DEED") ||
+        documentType.includes("SALE_DEED") ||
+        documentName.includes("SALE DEED") ||
+        documentName.includes("TITLE_DEED") ||
+        documentName.includes("TITLE DEED")
+      );
+    });
+    return matched[0] || null;
+  }, [uploadedDocuments]);
+
+  const applicantSaleDeedUrl = getDocumentImageUrl(applicantSaleDeedDocument);
+  const isApplicantSaleDeedUploaded = Boolean(applicantSaleDeedDocument);
+
+  const handleViewApplicantSaleDeed = () => {
+    if (!applicantSaleDeedUrl) {
+      setMessageType("error");
+      setMessage("Sale Deed file is not available.");
+      return;
+    }
+    window.open(applicantSaleDeedUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const applicantPropertyTaxReceiptDocument = useMemo(() => {
+    const matched = uploadedDocuments.filter((doc) => {
+      const documentName = normalizeDocumentValue(
+        doc.documentName || doc.document_name,
+      );
+      const documentType = normalizeDocumentValue(
+        doc.documentType || doc.document_type,
+      );
+      return (
+        documentName.includes("PROPERTY_TAX") ||
+        documentType.includes("PROPERTY_TAX") ||
+        documentName.includes("PROPERTY TAX") ||
+        documentName.includes("TAX_RECEIPT") ||
+        documentName.includes("TAX RECEIPT")
+      );
+    });
+    return matched[0] || null;
+  }, [uploadedDocuments]);
+
+  const applicantPropertyTaxReceiptUrl = getDocumentImageUrl(
+    applicantPropertyTaxReceiptDocument,
+  );
+  const isApplicantPropertyTaxReceiptUploaded = Boolean(
+    applicantPropertyTaxReceiptDocument,
+  );
+
+  const handleViewApplicantPropertyTaxReceipt = () => {
+    if (!applicantPropertyTaxReceiptUrl) {
+      setMessageType("error");
+      setMessage("Property Tax Receipt file is not available.");
+      return;
+    }
+    window.open(
+      applicantPropertyTaxReceiptUrl,
+      "_blank",
+      "noopener,noreferrer",
+    );
+  };
+
+  const applicantKhataCertificateDocument = useMemo(() => {
+    const matched = uploadedDocuments.filter((doc) => {
+      const documentName = normalizeDocumentValue(
+        doc.documentName || doc.document_name,
+      );
+      const documentType = normalizeDocumentValue(
+        doc.documentType || doc.document_type,
+      );
+      return (
+        documentName.includes("KHATA") ||
+        documentType.includes("KHATA") ||
+        documentName.includes("KHATA_CERTIFICATE") ||
+        documentName.includes("KHATA CERTIFICATE")
+      );
+    });
+    return matched[0] || null;
+  }, [uploadedDocuments]);
+
+  const applicantKhataCertificateUrl = getDocumentImageUrl(
+    applicantKhataCertificateDocument,
+  );
+  const isApplicantKhataCertificateUploaded = Boolean(
+    applicantKhataCertificateDocument,
+  );
+
+  const handleViewApplicantKhataCertificate = () => {
+    if (!applicantKhataCertificateUrl) {
+      setMessageType("error");
+      setMessage("Khata Certificate file is not available.");
+      return;
+    }
+    window.open(applicantKhataCertificateUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const applicantSurveySketchDocument = useMemo(() => {
+    const matched = uploadedDocuments.filter((doc) => {
+      const documentName = normalizeDocumentValue(
+        doc.documentName || doc.document_name,
+      );
+      const documentType = normalizeDocumentValue(
+        doc.documentType || doc.document_type,
+      );
+      return (
+        documentName.includes("SURVEY_SKETCH") ||
+        documentType.includes("SURVEY_SKETCH") ||
+        documentName.includes("SURVEY SKETCH") ||
+        documentName.includes("SURVEY") ||
+        documentType.includes("SURVEY")
+      );
+    });
+    return matched[0] || null;
+  }, [uploadedDocuments]);
+
+  const applicantSurveySketchUrl = getDocumentImageUrl(
+    applicantSurveySketchDocument,
+  );
+  const isApplicantSurveySketchUploaded = Boolean(
+    applicantSurveySketchDocument,
+  );
+
+  const handleViewApplicantSurveySketch = () => {
+    if (!applicantSurveySketchUrl) {
+      setMessageType("error");
+      setMessage("Survey Sketch file is not available.");
+      return;
+    }
+    window.open(applicantSurveySketchUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const applicantEcCertificateDocument = useMemo(() => {
+    const matched = uploadedDocuments.filter((doc) => {
+      const documentName = normalizeDocumentValue(
+        doc.documentName || doc.document_name,
+      );
+      const documentType = normalizeDocumentValue(
+        doc.documentType || doc.document_type,
+      );
+      return (
+        documentName.includes("EC_CERTIFICATE") ||
+        documentType.includes("EC_CERTIFICATE") ||
+        documentName.includes("EC CERTIFICATE") ||
+        documentName.includes("ENCUMBRANCE") ||
+        documentType.includes("ENCUMBRANCE")
+      );
+    });
+    return matched[0] || null;
+  }, [uploadedDocuments]);
+
+  const applicantEcCertificateUrl = getDocumentImageUrl(
+    applicantEcCertificateDocument,
+  );
+  const isApplicantEcCertificateUploaded = Boolean(
+    applicantEcCertificateDocument,
+  );
+
+  const handleViewApplicantEcCertificate = () => {
+    if (!applicantEcCertificateUrl) {
+      setMessageType("error");
+      setMessage("EC Certificate file is not available.");
+      return;
+    }
+    window.open(applicantEcCertificateUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const applicantApprovalPlanDocument = useMemo(() => {
+    const matched = uploadedDocuments.filter((doc) => {
+      const documentName = normalizeDocumentValue(
+        doc.documentName || doc.document_name,
+      );
+      const documentType = normalizeDocumentValue(
+        doc.documentType || doc.document_type,
+      );
+      return (
+        documentName.includes("APPROVAL_PLAN") ||
+        documentType.includes("APPROVAL_PLAN") ||
+        documentName.includes("APPROVAL PLAN") ||
+        documentName.includes("SANCTION_PLAN") ||
+        documentName.includes("BLUEPRINT")
+      );
+    });
+    return matched[0] || null;
+  }, [uploadedDocuments]);
+
+  const applicantApprovalPlanUrl = getDocumentImageUrl(
+    applicantApprovalPlanDocument,
+  );
+  const isApplicantApprovalPlanUploaded = Boolean(
+    applicantApprovalPlanDocument,
+  );
+
+  const handleViewApplicantApprovalPlan = () => {
+    if (!applicantApprovalPlanUrl) {
+      setMessageType("error");
+      setMessage("Approval Plan file is not available.");
+      return;
+    }
+    window.open(applicantApprovalPlanUrl, "_blank", "noopener,noreferrer");
+  };
+
   const [otpVerified, setOtpVerified] = useState(false);
-const [aadhaarLinkSending, setAadhaarLinkSending] = useState(false);
+  const [aadhaarCooldownUntil, setAadhaarCooldownUntil] = useState(0);
+  const [aadhaarCooldownSeconds, setAadhaarCooldownSeconds] = useState(0);
   const [applicationNumber, setApplicationNumber] = useState("");
   const [formData, setFormData] = useState(
-    location?.state?.formData ? { ...emptyForm, ...location.state.formData } : emptyForm,
+    location?.state?.formData
+      ? { ...emptyForm, ...location.state.formData }
+      : emptyForm,
   );
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState("error");
-  const [emailOtpCode, setEmailOtpCode] = useState(
-    Array(6).fill(""),
-  );
-
-  const [emailOtpError, setEmailOtpError] = useState("");
-
-  const emailOtpInputRefs = useRef([]);
 
   const [emailOtpModal, setEmailOtpModal] = useState({
     open: false,
@@ -291,73 +675,306 @@ const [aadhaarLinkSending, setAadhaarLinkSending] = useState(false);
     expiresInSeconds: 0,
   });
 
-  const [emailOtpSent, setEmailOtpSent] = useState(false);
   const [emailOtpVerified, setEmailOtpVerified] = useState(false);
-  const [emailOtpSessionId, setEmailOtpSessionId] = useState(null);
   const [panVerified, setPanVerified] = useState(false);
-  const [gstVerified, setGstVerified] = useState(false);
   const [panFile, setPanFile] = useState(null);
-  const [panOcrData, setPanOcrData] = useState(null);
-  const [panOcrError, setPanOcrError] = useState("");
+  const [aadhaarFile, setAadhaarFile] = useState(null);
+  const [addressProofFile, setAddressProofFile] = useState(null);
+  const [bankStatementFile, setBankStatementFile] = useState(null);
+  const [incomeProofFile, setIncomeProofFile] = useState(null);
+  const [businessProofFile, setBusinessProofFile] = useState(null);
+  const [saleDeedFile, setSaleDeedFile] = useState(null);
+  const [propertyTaxReceiptFile, setPropertyTaxReceiptFile] = useState(null);
+  const [khataCertificateFile, setKhataCertificateFile] = useState(null);
+  const [surveySketchFile, setSurveySketchFile] = useState(null);
+  const [ecCertificateFile, setEcCertificateFile] = useState(null);
+  const [approvalPlanFile, setApprovalPlanFile] = useState(null);
+  const [udyamFile, setUdyamFile] = useState(null);
+  const [businessLicenseFile, setBusinessLicenseFile] = useState(null);
   const [otpPopup, setOtpPopup] = useState({
     open: false,
     title: "",
     body: "",
     severity: "info",
   });
-
-  const [otpModal, setOtpModal] = useState({
+  const [coApplicantOtpModal, setCoApplicantOtpModal] = useState({
     open: false,
-    sentMobileMasked: "",
-    resendAfterSeconds: 0,
-    expiresInSeconds: 0,
+    index: null,
+    channel: "mobile",
+    destination: "",
+    otp: "",
+    consentAccepted: false,
+    error: "",
+    verifying: false,
   });
 
-  const [otpCode, setOtpCode] = useState(Array(6).fill(""));
-  const [otpError, setOtpError] = useState("");
-  const otpInputRefs = useRef([]);
+  useEffect(() => {
+    if (!aadhaarCooldownKey) {
+      setAadhaarCooldownUntil(0);
+      setAadhaarCooldownSeconds(0);
+      return;
+    }
 
-  const [timer, setTimer] = useState({
-    resendAfterSeconds: 0,
-  });
+    const savedUntil = Number(localStorage.getItem(aadhaarCooldownKey) || 0);
 
+    if (savedUntil > Date.now()) {
+      setAadhaarCooldownUntil(savedUntil);
+    } else {
+      localStorage.removeItem(aadhaarCooldownKey);
+      setAadhaarCooldownUntil(0);
+      setAadhaarCooldownSeconds(0);
+    }
+  }, [aadhaarCooldownKey]);
 
+  useEffect(() => {
+    if (!aadhaarCooldownUntil) {
+      setAadhaarCooldownSeconds(0);
+      return;
+    }
+
+    const updateRemaining = () => {
+      const remaining = Math.max(
+        0,
+        Math.ceil((aadhaarCooldownUntil - Date.now()) / 1000),
+      );
+
+      setAadhaarCooldownSeconds(remaining);
+
+      if (remaining <= 0) {
+        setAadhaarCooldownUntil(0);
+
+        if (aadhaarCooldownKey) {
+          localStorage.removeItem(aadhaarCooldownKey);
+        }
+      }
+    };
+
+    updateRemaining();
+
+    const interval = window.setInterval(updateRemaining, 1000);
+
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [aadhaarCooldownUntil, aadhaarCooldownKey]);
+
+  const propertyTypeOptions = PROPERTY_TYPE[formData.propertyCategory] || [];
+
+  const buildPayload = (isPatchUpdate = false, customFollowUp = null) => {
+    const activeFollowUp = customFollowUp || followUpData;
+    const basePayload = {
+      customerName: formData.customerName.trim() || undefined,
+      customerType: formData.customerType || undefined,
+      dob: formData.dob ? String(formData.dob).slice(0, 10) : undefined,
+      gender: formData.gender || undefined,
+      maritalStatus: formData.maritalStatus || undefined,
+      nationality: formData.nationality || undefined,
+      mobile: formData.mobileNumber.trim() || undefined,
+      email: formData.emailId.trim() || undefined,
+      pan: formData.panNumber.trim() || undefined,
+      aadhaarNumber: formData.aadhaarNumber.trim() || undefined,
+      occupationType: formData.occupation,
+      constitution: formData.constitution || undefined,
+      businessName: formData.businessName.trim() || undefined,
+      gstNumber: formData.gstNumber.trim() || undefined,
+      natureOfBusiness:
+        formData.natureOfBusiness === "Other"
+          ? formData.otherNatureOfBusiness?.trim() || "Other"
+          : formData.natureOfBusiness || undefined,
+      businessVintage: formData.businessVintage?.trim() || undefined,
+      businessAddress: formData.businessAddress?.trim() || undefined,
+      udyamNumber: formData.udyamNumber?.trim() || undefined,
+      monthlyIncome:
+        formData.monthlyIncome !== "" &&
+        formData.monthlyIncome !== null &&
+        formData.monthlyIncome !== undefined
+          ? Number(formData.monthlyIncome)
+          : undefined,
+      monthlySales:
+        formData.monthlySales !== "" &&
+        formData.monthlySales !== null &&
+        formData.monthlySales !== undefined
+          ? Number(formData.monthlySales)
+          : undefined,
+      monthlyProfit:
+        formData.monthlyProfit !== "" &&
+        formData.monthlyProfit !== null &&
+        formData.monthlyProfit !== undefined
+          ? Number(formData.monthlyProfit)
+          : undefined,
+      residenceAddressLine1:
+        formData.residenceAddressLine1?.trim() || undefined,
+      residenceAddressLine2:
+        formData.residenceAddressLine2?.trim() || undefined,
+      residenceLandmark: formData.residenceLandmark?.trim() || undefined,
+      residenceCity: formData.residenceCity?.trim() || undefined,
+      residenceDistrict: formData.residenceDistrict?.trim() || undefined,
+      residenceState: formData.residenceState?.trim() || undefined,
+      residencePincode: formData.residencePincode?.trim() || undefined,
+      gramPanchayatCorporation: formData.gramPanchayatCorporation || undefined,
+      gramPanchayatOrCorporation:
+        formData.gramPanchayatCorporation || undefined,
+      residenceType: formData.residenceType || undefined,
+      propertyOwnerName: formData.propertyOwnerName?.trim() || undefined,
+      relationshipWithApplicant:
+        formData.relationshipWithApplicant || undefined,
+      plotSize: formData.plotSize?.trim() || undefined,
+      areaSqFt: formData.areaSqFt?.trim() || undefined,
+      governmentValue:
+        formData.governmentValue !== "" &&
+        formData.governmentValue !== null &&
+        formData.governmentValue !== undefined
+          ? Number(formData.governmentValue)
+          : undefined,
+      typeOfStructure: formData.typeOfStructure || undefined,
+      plotDemarcated: formData.plotDemarcated || undefined,
+      propertyUsageType: formData.propertyUsageType || undefined,
+      premisesType: formData.premisesType || undefined,
+      occupiedBy: formData.occupiedBy?.trim() || undefined,
+      constructionStatus: formData.constructionStatus || undefined,
+      propertyCategory: formData.propertyCategory || undefined,
+      propertyType: formData.propertyType
+        ? `${formData.propertyCategory} - ${formData.propertyType}`
+        : undefined,
+      requestedAmount: formData.propertyValue
+        ? String(formData.propertyValue)
+        : "0",
+      marketValue: formData.propertyValue
+        ? Number(formData.propertyValue)
+        : undefined,
+      propertyAddress: formData.propertyAddress.trim() || undefined,
+      propertyCity: formData.city.trim() || undefined,
+      propertyState: formData.state.trim() || undefined,
+      propertyPincode: formData.pinCode.trim() || undefined,
+      nextFollowUpDate: activeFollowUp?.nextFollowUpDate || undefined,
+      followUpTime: activeFollowUp?.followUpTime || undefined,
+      followUpNotes: activeFollowUp?.followUpNotes || undefined,
+      followUpStatus: activeFollowUp?.followUpStatus || undefined,
+    };
+
+    if (isPatchUpdate) {
+      const allowedPatchFields = [
+        "customerName",
+        "customerType",
+        "constitution",
+        "dob",
+        "gender",
+        "maritalStatus",
+        "nationality",
+        "mobile",
+        "email",
+        "pan",
+        "aadhaarNumber",
+        "occupationType",
+        "businessName",
+        "gstNumber",
+        "natureOfBusiness",
+        "businessVintage",
+        "businessAddress",
+        "udyamNumber",
+        "monthlyIncome",
+        "monthlySales",
+        "monthlyProfit",
+        "residenceAddressLine1",
+        "residenceAddressLine2",
+        "residenceLandmark",
+        "residenceCity",
+        "residenceDistrict",
+        "residenceState",
+        "residencePincode",
+        "gramPanchayatCorporation",
+        "gramPanchayatOrCorporation",
+        "residenceType",
+        "propertyOwnerName",
+        "relationshipWithApplicant",
+        "plotSize",
+        "areaSqFt",
+        "governmentValue",
+        "typeOfStructure",
+        "plotDemarcated",
+        "propertyUsageType",
+        "premisesType",
+        "occupiedBy",
+        "constructionStatus",
+        "propertyCategory",
+        "propertyType",
+        "requestedAmount",
+        "marketValue",
+        "propertyAddress",
+        "propertyCity",
+        "propertyState",
+        "propertyPincode",
+        "nextFollowUpDate",
+        "followUpTime",
+        "followUpNotes",
+        "followUpStatus",
+      ];
+      const filteredPayload = {};
+      allowedPatchFields.forEach((field) => {
+        if (basePayload[field] !== undefined) {
+          filteredPayload[field] = basePayload[field];
+        }
+      });
+      return filteredPayload;
+    }
+    return basePayload;
+  };
 
   const uploadCustomerPhotoMutation = useMutation({
     mutationFn: async () => {
-      const targetApplicationId = createdApplicationId ?? applicationId;
-
-      if (!targetApplicationId) {
-        throw new Error("Please save draft before uploading customer photo.");
-      }
+      let targetApplicationId = createdApplicationId ?? applicationId;
 
       if (!customerPhotoFile) {
         throw new Error("Please select customer photo.");
       }
 
-      const payload = new FormData();
+      if (!targetApplicationId) {
+        if (!formData.customerName.trim() || !formData.mobileNumber.trim()) {
+          throw new Error(
+            "Please enter Customer Name and Mobile Number before uploading photo.",
+          );
+        }
+        const draftRes = unwrapResponse(
+          await rmApi.saveDraft(buildPayload(false)),
+        );
+        const draftData = draftRes?.data ?? draftRes;
+        targetApplicationId =
+          draftData?.id ||
+          draftData?.applicationId ||
+          draftData?.application?.id;
+        if (!targetApplicationId) {
+          throw new Error("Could not initialize lead draft.");
+        }
+        setCreatedApplicationId(Number(targetApplicationId));
+      }
 
+      const payload = new FormData();
       payload.append("applicationId", String(Number(targetApplicationId)));
       payload.append("documentType", "PHOTO");
       payload.append("documentName", "Applicant Photo");
       payload.append("documentSource", "RM_PORTAL");
       payload.append("file", customerPhotoFile);
 
-      return rmApi.uploadDocument(payload);
+      const res = await rmApi.uploadDocument(payload);
+      return { res, targetApplicationId: Number(targetApplicationId) };
     },
 
-    onSuccess: async () => {
+    onSuccess: async (data) => {
+      const targetId =
+        data?.targetApplicationId || createdApplicationId || applicationId;
+      if (targetId && !createdApplicationId) {
+        setCreatedApplicationId(Number(targetId));
+      }
       setMessageType("success");
       setMessage("Customer photo uploaded successfully.");
-
       setCustomerPhotoFile(null);
 
       await Promise.all([
         queryClient.invalidateQueries({
-          queryKey: ["rm-documents", photoApplicationId],
+          queryKey: ["rm-documents"],
         }),
         queryClient.invalidateQueries({
-          queryKey: ["application", createdApplicationId ?? applicationId],
+          queryKey: ["application", targetId],
         }),
       ]);
     },
@@ -366,8 +983,8 @@ const [aadhaarLinkSending, setAadhaarLinkSending] = useState(false);
       setMessageType("error");
       setMessage(
         error?.response?.data?.message ||
-        error?.message ||
-        "Unable to upload customer photo.",
+          error?.message ||
+          "Unable to upload customer photo.",
       );
     },
   });
@@ -401,24 +1018,1784 @@ const [aadhaarLinkSending, setAadhaarLinkSending] = useState(false);
     setCustomerPhotoFile(file);
   };
 
+  const uploadPanDocumentMutation = useMutation({
+    mutationFn: async () => {
+      let targetApplicationId = createdApplicationId ?? applicationId;
+
+      if (!panFile) {
+        throw new Error("Please select PAN card file.");
+      }
+
+      if (!targetApplicationId) {
+        if (!formData.customerName.trim() || !formData.mobileNumber.trim()) {
+          throw new Error(
+            "Please enter Customer Name and Mobile Number before uploading PAN.",
+          );
+        }
+        const draftRes = unwrapResponse(
+          await rmApi.saveDraft(buildPayload(false)),
+        );
+        const draftData = draftRes?.data ?? draftRes;
+        targetApplicationId =
+          draftData?.id ||
+          draftData?.applicationId ||
+          draftData?.application?.id;
+        if (!targetApplicationId) {
+          throw new Error("Could not initialize lead draft.");
+        }
+        setCreatedApplicationId(Number(targetApplicationId));
+      }
+
+      const payload = new FormData();
+      payload.append("applicationId", String(Number(targetApplicationId)));
+      payload.append("documentType", "PAN");
+      payload.append("documentName", "PAN Card");
+      payload.append("documentSource", "RM_PORTAL");
+      payload.append("file", panFile);
+
+      const res = await rmApi.uploadDocument(payload);
+      return { res, targetApplicationId: Number(targetApplicationId) };
+    },
+    onSuccess: async (data) => {
+      const targetId =
+        data?.targetApplicationId || createdApplicationId || applicationId;
+      if (targetId && !createdApplicationId) {
+        setCreatedApplicationId(Number(targetId));
+      }
+      setMessageType("success");
+      setMessage("PAN card uploaded successfully.");
+      setPanFile(null);
+
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["rm-documents"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["application", targetId],
+        }),
+      ]);
+    },
+    onError: (error) => {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to upload PAN card.",
+      );
+    },
+  });
+
+  const handlePanFileChange = (event) => {
+    const file = event.target.files?.[0] || null;
+
+    if (!file) {
+      setPanFile(null);
+      return;
+    }
+
+    const fileNameLower = String(file.name || "").toLowerCase();
+    const isExtensionValid = fileNameLower.endsWith(".pdf");
+    const allowedTypes = ["application/pdf"];
+
+    if (!allowedTypes.includes(file.type) && !isExtensionValid) {
+      setMessageType("error");
+      setMessage("Only PDF files are allowed for PAN Card.");
+      event.target.value = "";
+      return;
+    }
+
+    const maximumFileSize = 15 * 1024 * 1024;
+
+    if (file.size > maximumFileSize) {
+      setMessageType("error");
+      setMessage("PAN card file size must not exceed 15 MB.");
+      event.target.value = "";
+      return;
+    }
+
+    setPanFile(file);
+  };
+
+  const uploadAadhaarDocumentMutation = useMutation({
+    mutationFn: async () => {
+      let targetApplicationId = createdApplicationId ?? applicationId;
+
+      if (!aadhaarFile) {
+        throw new Error("Please select Aadhaar / Udyam Aadhaar file.");
+      }
+
+      if (!targetApplicationId) {
+        if (!formData.customerName.trim() || !formData.mobileNumber.trim()) {
+          throw new Error(
+            "Please enter Customer Name and Mobile Number before uploading Aadhaar.",
+          );
+        }
+        const draftRes = unwrapResponse(
+          await rmApi.saveDraft(buildPayload(false)),
+        );
+        const draftData = draftRes?.data ?? draftRes;
+        targetApplicationId =
+          draftData?.id ||
+          draftData?.applicationId ||
+          draftData?.application?.id;
+        if (!targetApplicationId) {
+          throw new Error("Could not initialize lead draft.");
+        }
+        setCreatedApplicationId(Number(targetApplicationId));
+      }
+
+      const payload = new FormData();
+      payload.append("applicationId", String(Number(targetApplicationId)));
+      payload.append("documentType", "AADHAAR");
+      payload.append("documentName", "Aadhaar Card");
+      payload.append("documentSource", "RM_PORTAL");
+      payload.append("file", aadhaarFile);
+
+      const res = await rmApi.uploadDocument(payload);
+      return { res, targetApplicationId: Number(targetApplicationId) };
+    },
+    onSuccess: async (data) => {
+      const targetId =
+        data?.targetApplicationId || createdApplicationId || applicationId;
+      if (targetId && !createdApplicationId) {
+        setCreatedApplicationId(Number(targetId));
+      }
+      setMessageType("success");
+      setMessage("Aadhaar document uploaded successfully.");
+      setAadhaarFile(null);
+
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["rm-documents"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["application", targetId],
+        }),
+      ]);
+    },
+    onError: (error) => {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to upload Aadhaar document.",
+      );
+    },
+  });
+
+  const handleAadhaarFileChange = (event) => {
+    const file = event.target.files?.[0] || null;
+
+    if (!file) {
+      setAadhaarFile(null);
+      return;
+    }
+
+    const fileNameLower = String(file.name || "").toLowerCase();
+    const isExtensionValid = fileNameLower.endsWith(".pdf");
+    const allowedTypes = ["application/pdf"];
+
+    if (!allowedTypes.includes(file.type) && !isExtensionValid) {
+      setMessageType("error");
+      setMessage("Only PDF files are allowed for Aadhaar Card.");
+      event.target.value = "";
+      return;
+    }
+
+    const maximumFileSize = 15 * 1024 * 1024;
+
+    if (file.size > maximumFileSize) {
+      setMessageType("error");
+      setMessage("Aadhaar card file size must not exceed 15 MB.");
+      event.target.value = "";
+      return;
+    }
+
+    setAadhaarFile(file);
+  };
+
+  const uploadUdyamDocumentMutation = useMutation({
+    mutationFn: async () => {
+      let targetApplicationId = createdApplicationId ?? applicationId;
+
+      if (!udyamFile) {
+        throw new Error("Please select UDYAM certificate file.");
+      }
+
+      if (!targetApplicationId) {
+        if (!formData.customerName.trim() || !formData.mobileNumber.trim()) {
+          throw new Error(
+            "Please enter Customer Name and Mobile Number before uploading UDYAM Certificate.",
+          );
+        }
+        const draftRes = unwrapResponse(
+          await rmApi.saveDraft(buildPayload(false)),
+        );
+        const draftData = draftRes?.data ?? draftRes;
+        targetApplicationId =
+          draftData?.id ||
+          draftData?.applicationId ||
+          draftData?.application?.id;
+        if (!targetApplicationId) {
+          throw new Error("Could not initialize lead draft.");
+        }
+        setCreatedApplicationId(Number(targetApplicationId));
+      }
+
+      const payload = new FormData();
+      payload.append("applicationId", String(Number(targetApplicationId)));
+      payload.append("documentType", "UDYAM_CERTIFICATE");
+      payload.append("documentName", "UDYAM Certificate");
+      payload.append("documentSource", "RM_PORTAL");
+      payload.append("file", udyamFile);
+
+      const res = await rmApi.uploadDocument(payload);
+      return { res, targetApplicationId: Number(targetApplicationId) };
+    },
+    onSuccess: async (data) => {
+      const targetId =
+        data?.targetApplicationId || createdApplicationId || applicationId;
+      if (targetId && !createdApplicationId) {
+        setCreatedApplicationId(Number(targetId));
+      }
+      setMessageType("success");
+      setMessage("UDYAM Certificate uploaded successfully.");
+      setUdyamFile(null);
+
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["rm-documents"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["application", targetId],
+        }),
+      ]);
+    },
+    onError: (error) => {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to upload UDYAM Certificate.",
+      );
+    },
+  });
+
+  const handleUdyamFileChange = (event) => {
+    const file = event.target.files?.[0] || null;
+
+    if (!file) {
+      setUdyamFile(null);
+      return;
+    }
+
+    const fileNameLower = String(file.name || "").toLowerCase();
+    const isExtensionValid = [".jpg", ".jpeg", ".png", ".pdf"].some((ext) =>
+      fileNameLower.endsWith(ext),
+    );
+
+    const allowedTypes = [
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "application/pdf",
+    ];
+
+    if (!allowedTypes.includes(file.type) && !isExtensionValid) {
+      setMessageType("error");
+      setMessage("Only JPG, PNG and PDF UDYAM certificate files are allowed.");
+      event.target.value = "";
+      return;
+    }
+
+    const maximumFileSize = 15 * 1024 * 1024;
+
+    if (file.size > maximumFileSize) {
+      setMessageType("error");
+      setMessage("UDYAM certificate file size must not exceed 15 MB.");
+      event.target.value = "";
+      return;
+    }
+
+    setUdyamFile(file);
+  };
+
+  const uploadBusinessLicenseDocumentMutation = useMutation({
+    mutationFn: async () => {
+      let targetApplicationId = createdApplicationId ?? applicationId;
+
+      if (!businessLicenseFile) {
+        throw new Error("Please select Business License file.");
+      }
+
+      if (!targetApplicationId) {
+        if (!formData.customerName.trim() || !formData.mobileNumber.trim()) {
+          throw new Error(
+            "Please enter Customer Name and Mobile Number before uploading Business License.",
+          );
+        }
+        const draftRes = unwrapResponse(
+          await rmApi.saveDraft(buildPayload(false)),
+        );
+        const draftData = draftRes?.data ?? draftRes;
+        targetApplicationId =
+          draftData?.id ||
+          draftData?.applicationId ||
+          draftData?.application?.id;
+        if (!targetApplicationId) {
+          throw new Error("Could not initialize lead draft.");
+        }
+        setCreatedApplicationId(Number(targetApplicationId));
+      }
+
+      const payload = new FormData();
+      payload.append("applicationId", String(Number(targetApplicationId)));
+      payload.append("documentType", "BUSINESS_LICENSE");
+      payload.append("documentName", "Business License");
+      payload.append("documentSource", "RM_PORTAL");
+      payload.append("file", businessLicenseFile);
+
+      const res = await rmApi.uploadDocument(payload);
+      return { res, targetApplicationId: Number(targetApplicationId) };
+    },
+    onSuccess: async (data) => {
+      const targetId =
+        data?.targetApplicationId || createdApplicationId || applicationId;
+      if (targetId && !createdApplicationId) {
+        setCreatedApplicationId(Number(targetId));
+      }
+      setMessageType("success");
+      setMessage("Business License uploaded successfully.");
+      setBusinessLicenseFile(null);
+
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["rm-documents"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["application", targetId],
+        }),
+      ]);
+    },
+    onError: (error) => {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to upload Business License.",
+      );
+    },
+  });
+
+  const handleBusinessLicenseFileChange = (event) => {
+    const file = event.target.files?.[0] || null;
+
+    if (!file) {
+      setBusinessLicenseFile(null);
+      return;
+    }
+
+    const fileNameLower = String(file.name || "").toLowerCase();
+    const isExtensionValid = [".jpg", ".jpeg", ".png", ".pdf"].some((ext) =>
+      fileNameLower.endsWith(ext),
+    );
+
+    const allowedTypes = [
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "application/pdf",
+    ];
+
+    if (!allowedTypes.includes(file.type) && !isExtensionValid) {
+      setMessageType("error");
+      setMessage("Only JPG, PNG and PDF Business License files are allowed.");
+      event.target.value = "";
+      return;
+    }
+
+    const maximumFileSize = 15 * 1024 * 1024;
+
+    if (file.size > maximumFileSize) {
+      setMessageType("error");
+      setMessage("Business License file size must not exceed 15 MB.");
+      event.target.value = "";
+      return;
+    }
+
+    setBusinessLicenseFile(file);
+  };
+
+  const uploadAddressProofDocumentMutation = useMutation({
+    mutationFn: async () => {
+      let targetApplicationId = createdApplicationId ?? applicationId;
+
+      if (!addressProofFile) {
+        throw new Error("Please select Address Proof file.");
+      }
+
+      if (!targetApplicationId) {
+        if (!formData.customerName.trim() || !formData.mobileNumber.trim()) {
+          throw new Error(
+            "Please enter Customer Name and Mobile Number before uploading Address Proof.",
+          );
+        }
+        const draftRes = unwrapResponse(
+          await rmApi.saveDraft(buildPayload(false)),
+        );
+        const draftData = draftRes?.data ?? draftRes;
+        targetApplicationId =
+          draftData?.id ||
+          draftData?.applicationId ||
+          draftData?.application?.id;
+        if (!targetApplicationId) {
+          throw new Error("Could not initialize lead draft.");
+        }
+        setCreatedApplicationId(Number(targetApplicationId));
+      }
+
+      const payload = new FormData();
+      payload.append("applicationId", String(Number(targetApplicationId)));
+      payload.append("documentType", "ADDRESS_PROOF");
+      payload.append("documentName", "Address Proof");
+      payload.append("documentSource", "RM_PORTAL");
+      payload.append("file", addressProofFile);
+
+      const res = await rmApi.uploadDocument(payload);
+      return { res, targetApplicationId: Number(targetApplicationId) };
+    },
+    onSuccess: async (data) => {
+      const targetId =
+        data?.targetApplicationId || createdApplicationId || applicationId;
+      if (targetId && !createdApplicationId) {
+        setCreatedApplicationId(Number(targetId));
+      }
+      setMessageType("success");
+      setMessage("Address Proof uploaded successfully.");
+      setAddressProofFile(null);
+
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["rm-documents"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["application", targetId],
+        }),
+      ]);
+    },
+    onError: (error) => {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to upload Address Proof.",
+      );
+    },
+  });
+
+  const handleAddressProofFileChange = (event) => {
+    const file = event.target.files?.[0] || null;
+
+    if (!file) {
+      setAddressProofFile(null);
+      return;
+    }
+
+    const fileNameLower = String(file.name || "").toLowerCase();
+    const isExtensionValid = [".jpg", ".jpeg", ".png", ".pdf"].some((ext) =>
+      fileNameLower.endsWith(ext),
+    );
+
+    const allowedTypes = [
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "application/pdf",
+    ];
+
+    if (!allowedTypes.includes(file.type) && !isExtensionValid) {
+      setMessageType("error");
+      setMessage("Only JPG, PNG and PDF Address Proof files are allowed.");
+      event.target.value = "";
+      return;
+    }
+
+    const maximumFileSize = 15 * 1024 * 1024;
+
+    if (file.size > maximumFileSize) {
+      setMessageType("error");
+      setMessage("Address Proof file size must not exceed 15 MB.");
+      event.target.value = "";
+      return;
+    }
+
+    setAddressProofFile(file);
+  };
+
+  const uploadBankStatementDocumentMutation = useMutation({
+    mutationFn: async () => {
+      let targetApplicationId = createdApplicationId ?? applicationId;
+
+      if (!bankStatementFile) {
+        throw new Error("Please select Bank Statement file.");
+      }
+
+      if (!targetApplicationId) {
+        if (!formData.customerName.trim() || !formData.mobileNumber.trim()) {
+          throw new Error(
+            "Please enter Customer Name and Mobile Number before uploading Bank Statement.",
+          );
+        }
+        const draftRes = unwrapResponse(
+          await rmApi.saveDraft(buildPayload(false)),
+        );
+        const draftData = draftRes?.data ?? draftRes;
+        targetApplicationId =
+          draftData?.id ||
+          draftData?.applicationId ||
+          draftData?.application?.id;
+        if (!targetApplicationId) {
+          throw new Error("Could not initialize lead draft.");
+        }
+        setCreatedApplicationId(Number(targetApplicationId));
+      }
+
+      const payload = new FormData();
+      payload.append("applicationId", String(Number(targetApplicationId)));
+      payload.append("documentType", "BANK_STATEMENT");
+      payload.append("documentName", "Bank Statement");
+      payload.append("documentSource", "RM_PORTAL");
+      payload.append("file", bankStatementFile);
+
+      const res = await rmApi.uploadDocument(payload);
+      return { res, targetApplicationId: Number(targetApplicationId) };
+    },
+    onSuccess: async (data) => {
+      const targetId =
+        data?.targetApplicationId || createdApplicationId || applicationId;
+      if (targetId && !createdApplicationId) {
+        setCreatedApplicationId(Number(targetId));
+      }
+      setMessageType("success");
+      setMessage("Bank Statement uploaded successfully.");
+      setBankStatementFile(null);
+
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["rm-documents"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["application", targetId],
+        }),
+      ]);
+    },
+    onError: (error) => {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to upload Bank Statement.",
+      );
+    },
+  });
+
+  const handleBankStatementFileChange = (event) => {
+    const file = event.target.files?.[0] || null;
+
+    if (!file) {
+      setBankStatementFile(null);
+      return;
+    }
+
+    const fileNameLower = String(file.name || "").toLowerCase();
+    const isExtensionValid = [".jpg", ".jpeg", ".png", ".pdf"].some((ext) =>
+      fileNameLower.endsWith(ext),
+    );
+
+    const allowedTypes = [
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "application/pdf",
+    ];
+
+    if (!allowedTypes.includes(file.type) && !isExtensionValid) {
+      setMessageType("error");
+      setMessage("Only JPG, PNG and PDF Bank Statement files are allowed.");
+      event.target.value = "";
+      return;
+    }
+
+    const maximumFileSize = 15 * 1024 * 1024;
+
+    if (file.size > maximumFileSize) {
+      setMessageType("error");
+      setMessage("Bank Statement file size must not exceed 15 MB.");
+      event.target.value = "";
+      return;
+    }
+
+    setBankStatementFile(file);
+  };
+
+  const uploadIncomeProofDocumentMutation = useMutation({
+    mutationFn: async () => {
+      let targetApplicationId = createdApplicationId ?? applicationId;
+
+      if (!incomeProofFile) {
+        throw new Error("Please select Income Proof file.");
+      }
+
+      if (!targetApplicationId) {
+        if (!formData.customerName.trim() || !formData.mobileNumber.trim()) {
+          throw new Error(
+            "Please enter Customer Name and Mobile Number before uploading Income Proof.",
+          );
+        }
+        const draftRes = unwrapResponse(
+          await rmApi.saveDraft(buildPayload(false)),
+        );
+        const draftData = draftRes?.data ?? draftRes;
+        targetApplicationId =
+          draftData?.id ||
+          draftData?.applicationId ||
+          draftData?.application?.id;
+        if (!targetApplicationId) {
+          throw new Error("Could not initialize lead draft.");
+        }
+        setCreatedApplicationId(Number(targetApplicationId));
+      }
+
+      const payload = new FormData();
+      payload.append("applicationId", String(Number(targetApplicationId)));
+      payload.append("documentType", "INCOME_PROOF");
+      payload.append("documentName", "Income Proof");
+      payload.append("documentSource", "RM_PORTAL");
+      payload.append("file", incomeProofFile);
+
+      const res = await rmApi.uploadDocument(payload);
+      return { res, targetApplicationId: Number(targetApplicationId) };
+    },
+    onSuccess: async (data) => {
+      const targetId =
+        data?.targetApplicationId || createdApplicationId || applicationId;
+      if (targetId && !createdApplicationId) {
+        setCreatedApplicationId(Number(targetId));
+      }
+      setMessageType("success");
+      setMessage("Income Proof uploaded successfully.");
+      setIncomeProofFile(null);
+
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["rm-documents"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["application", targetId],
+        }),
+      ]);
+    },
+    onError: (error) => {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to upload Income Proof.",
+      );
+    },
+  });
+
+  const handleIncomeProofFileChange = (event) => {
+    const file = event.target.files?.[0] || null;
+
+    if (!file) {
+      setIncomeProofFile(null);
+      return;
+    }
+
+    const fileNameLower = String(file.name || "").toLowerCase();
+    const isExtensionValid = [".jpg", ".jpeg", ".png", ".pdf"].some((ext) =>
+      fileNameLower.endsWith(ext),
+    );
+
+    const allowedTypes = [
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "application/pdf",
+    ];
+
+    if (!allowedTypes.includes(file.type) && !isExtensionValid) {
+      setMessageType("error");
+      setMessage("Only JPG, PNG and PDF Income Proof files are allowed.");
+      event.target.value = "";
+      return;
+    }
+
+    const maximumFileSize = 15 * 1024 * 1024;
+
+    if (file.size > maximumFileSize) {
+      setMessageType("error");
+      setMessage("Income Proof file size must not exceed 15 MB.");
+      event.target.value = "";
+      return;
+    }
+
+    setIncomeProofFile(file);
+  };
+
+  const uploadBusinessProofDocumentMutation = useMutation({
+    mutationFn: async () => {
+      let targetApplicationId = createdApplicationId ?? applicationId;
+
+      if (!businessProofFile) {
+        throw new Error("Please select Business Proof file.");
+      }
+
+      if (!targetApplicationId) {
+        if (!formData.customerName.trim() || !formData.mobileNumber.trim()) {
+          throw new Error(
+            "Please enter Customer Name and Mobile Number before uploading Business Proof.",
+          );
+        }
+        const draftRes = unwrapResponse(
+          await rmApi.saveDraft(buildPayload(false)),
+        );
+        const draftData = draftRes?.data ?? draftRes;
+        targetApplicationId =
+          draftData?.id ||
+          draftData?.applicationId ||
+          draftData?.application?.id;
+        if (!targetApplicationId) {
+          throw new Error("Could not initialize lead draft.");
+        }
+        setCreatedApplicationId(Number(targetApplicationId));
+      }
+
+      const payload = new FormData();
+      payload.append("applicationId", String(Number(targetApplicationId)));
+      payload.append("documentType", "BUSINESS_PROOF");
+      payload.append("documentName", "Business Proof");
+      payload.append("documentSource", "RM_PORTAL");
+      payload.append("file", businessProofFile);
+
+      const res = await rmApi.uploadDocument(payload);
+      return { res, targetApplicationId: Number(targetApplicationId) };
+    },
+    onSuccess: async (data) => {
+      const targetId =
+        data?.targetApplicationId || createdApplicationId || applicationId;
+      if (targetId && !createdApplicationId) {
+        setCreatedApplicationId(Number(targetId));
+      }
+      setMessageType("success");
+      setMessage("Business Proof uploaded successfully.");
+      setBusinessProofFile(null);
+
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["rm-documents"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["application", targetId],
+        }),
+      ]);
+    },
+    onError: (error) => {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to upload Business Proof.",
+      );
+    },
+  });
+
+  const handleBusinessProofFileChange = (event) => {
+    const file = event.target.files?.[0] || null;
+
+    if (!file) {
+      setBusinessProofFile(null);
+      return;
+    }
+
+    const fileNameLower = String(file.name || "").toLowerCase();
+    const isExtensionValid = [".jpg", ".jpeg", ".png", ".pdf"].some((ext) =>
+      fileNameLower.endsWith(ext),
+    );
+
+    const allowedTypes = [
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "application/pdf",
+    ];
+
+    if (!allowedTypes.includes(file.type) && !isExtensionValid) {
+      setMessageType("error");
+      setMessage("Only JPG, PNG and PDF Business Proof files are allowed.");
+      event.target.value = "";
+      return;
+    }
+
+    const maximumFileSize = 15 * 1024 * 1024;
+
+    if (file.size > maximumFileSize) {
+      setMessageType("error");
+      setMessage("Business Proof file size must not exceed 15 MB.");
+      event.target.value = "";
+      return;
+    }
+
+    setBusinessProofFile(file);
+  };
+
+  const uploadSaleDeedDocumentMutation = useMutation({
+    mutationFn: async () => {
+      let targetApplicationId = createdApplicationId ?? applicationId;
+      if (!saleDeedFile) {
+        throw new Error("Please select Sale Deed file.");
+      }
+      if (!targetApplicationId) {
+        if (!formData.customerName.trim() || !formData.mobileNumber.trim()) {
+          throw new Error(
+            "Please enter Customer Name and Mobile Number before uploading Sale Deed.",
+          );
+        }
+        const draftRes = unwrapResponse(
+          await rmApi.saveDraft(buildPayload(false)),
+        );
+        const draftData = draftRes?.data ?? draftRes;
+        targetApplicationId =
+          draftData?.id ||
+          draftData?.applicationId ||
+          draftData?.application?.id;
+        if (!targetApplicationId) {
+          throw new Error("Could not initialize lead draft.");
+        }
+        setCreatedApplicationId(Number(targetApplicationId));
+      }
+
+      const payload = new FormData();
+      payload.append("applicationId", String(Number(targetApplicationId)));
+      payload.append("documentType", "SALE_DEED");
+      payload.append("documentName", "Sale Deed");
+      payload.append("documentSource", "RM_PORTAL");
+      payload.append("file", saleDeedFile);
+
+      const res = await rmApi.uploadDocument(payload);
+      return { res, targetApplicationId: Number(targetApplicationId) };
+    },
+    onSuccess: async (data) => {
+      const targetId =
+        data?.targetApplicationId || createdApplicationId || applicationId;
+      if (targetId && !createdApplicationId) {
+        setCreatedApplicationId(Number(targetId));
+      }
+      setMessageType("success");
+      setMessage("Sale Deed uploaded successfully.");
+      setSaleDeedFile(null);
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["rm-documents"] }),
+        queryClient.invalidateQueries({ queryKey: ["application", targetId] }),
+      ]);
+    },
+    onError: (error) => {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to upload Sale Deed.",
+      );
+    },
+  });
+
+  const handleSaleDeedFileChange = (event) => {
+    const file = event.target.files?.[0] || null;
+    if (!file) {
+      setSaleDeedFile(null);
+      return;
+    }
+    const fileNameLower = String(file.name || "").toLowerCase();
+    const isExtensionValid = [".jpg", ".jpeg", ".png", ".pdf"].some((ext) =>
+      fileNameLower.endsWith(ext),
+    );
+    const allowedTypes = [
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "application/pdf",
+    ];
+    if (!allowedTypes.includes(file.type) && !isExtensionValid) {
+      setMessageType("error");
+      setMessage("Only JPG, PNG and PDF Sale Deed files are allowed.");
+      event.target.value = "";
+      return;
+    }
+    const maximumFileSize = 15 * 1024 * 1024;
+    if (file.size > maximumFileSize) {
+      setMessageType("error");
+      setMessage("Sale Deed file size must not exceed 15 MB.");
+      event.target.value = "";
+      return;
+    }
+    setSaleDeedFile(file);
+  };
+
+  const uploadPropertyTaxReceiptDocumentMutation = useMutation({
+    mutationFn: async () => {
+      let targetApplicationId = createdApplicationId ?? applicationId;
+      if (!propertyTaxReceiptFile) {
+        throw new Error("Please select Property Tax Receipt file.");
+      }
+      if (!targetApplicationId) {
+        if (!formData.customerName.trim() || !formData.mobileNumber.trim()) {
+          throw new Error(
+            "Please enter Customer Name and Mobile Number before uploading Property Tax Receipt.",
+          );
+        }
+        const draftRes = unwrapResponse(
+          await rmApi.saveDraft(buildPayload(false)),
+        );
+        const draftData = draftRes?.data ?? draftRes;
+        targetApplicationId =
+          draftData?.id ||
+          draftData?.applicationId ||
+          draftData?.application?.id;
+        if (!targetApplicationId) {
+          throw new Error("Could not initialize lead draft.");
+        }
+        setCreatedApplicationId(Number(targetApplicationId));
+      }
+
+      const payload = new FormData();
+      payload.append("applicationId", String(Number(targetApplicationId)));
+      payload.append("documentType", "PROPERTY_TAX_RECEIPT");
+      payload.append("documentName", "Property Tax Receipt");
+      payload.append("documentSource", "RM_PORTAL");
+      payload.append("file", propertyTaxReceiptFile);
+
+      const res = await rmApi.uploadDocument(payload);
+      return { res, targetApplicationId: Number(targetApplicationId) };
+    },
+    onSuccess: async (data) => {
+      const targetId =
+        data?.targetApplicationId || createdApplicationId || applicationId;
+      if (targetId && !createdApplicationId) {
+        setCreatedApplicationId(Number(targetId));
+      }
+      setMessageType("success");
+      setMessage("Property Tax Receipt uploaded successfully.");
+      setPropertyTaxReceiptFile(null);
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["rm-documents"] }),
+        queryClient.invalidateQueries({ queryKey: ["application", targetId] }),
+      ]);
+    },
+    onError: (error) => {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to upload Property Tax Receipt.",
+      );
+    },
+  });
+
+  const handlePropertyTaxReceiptFileChange = (event) => {
+    const file = event.target.files?.[0] || null;
+    if (!file) {
+      setPropertyTaxReceiptFile(null);
+      return;
+    }
+    const fileNameLower = String(file.name || "").toLowerCase();
+    const isExtensionValid = [".jpg", ".jpeg", ".png", ".pdf"].some((ext) =>
+      fileNameLower.endsWith(ext),
+    );
+    const allowedTypes = [
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "application/pdf",
+    ];
+    if (!allowedTypes.includes(file.type) && !isExtensionValid) {
+      setMessageType("error");
+      setMessage(
+        "Only JPG, PNG and PDF Property Tax Receipt files are allowed.",
+      );
+      event.target.value = "";
+      return;
+    }
+    const maximumFileSize = 15 * 1024 * 1024;
+    if (file.size > maximumFileSize) {
+      setMessageType("error");
+      setMessage("Property Tax Receipt file size must not exceed 15 MB.");
+      event.target.value = "";
+      return;
+    }
+    setPropertyTaxReceiptFile(file);
+  };
+
+  const uploadKhataCertificateDocumentMutation = useMutation({
+    mutationFn: async () => {
+      let targetApplicationId = createdApplicationId ?? applicationId;
+      if (!khataCertificateFile) {
+        throw new Error("Please select Khata Certificate file.");
+      }
+      if (!targetApplicationId) {
+        if (!formData.customerName.trim() || !formData.mobileNumber.trim()) {
+          throw new Error(
+            "Please enter Customer Name and Mobile Number before uploading Khata Certificate.",
+          );
+        }
+        const draftRes = unwrapResponse(
+          await rmApi.saveDraft(buildPayload(false)),
+        );
+        const draftData = draftRes?.data ?? draftRes;
+        targetApplicationId =
+          draftData?.id ||
+          draftData?.applicationId ||
+          draftData?.application?.id;
+        if (!targetApplicationId) {
+          throw new Error("Could not initialize lead draft.");
+        }
+        setCreatedApplicationId(Number(targetApplicationId));
+      }
+
+      const payload = new FormData();
+      payload.append("applicationId", String(Number(targetApplicationId)));
+      payload.append("documentType", "KHATA_CERTIFICATE");
+      payload.append("documentName", "Khata Certificate");
+      payload.append("documentSource", "RM_PORTAL");
+      payload.append("file", khataCertificateFile);
+
+      const res = await rmApi.uploadDocument(payload);
+      return { res, targetApplicationId: Number(targetApplicationId) };
+    },
+    onSuccess: async (data) => {
+      const targetId =
+        data?.targetApplicationId || createdApplicationId || applicationId;
+      if (targetId && !createdApplicationId) {
+        setCreatedApplicationId(Number(targetId));
+      }
+      setMessageType("success");
+      setMessage("Khata Certificate uploaded successfully.");
+      setKhataCertificateFile(null);
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["rm-documents"] }),
+        queryClient.invalidateQueries({ queryKey: ["application", targetId] }),
+      ]);
+    },
+    onError: (error) => {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to upload Khata Certificate.",
+      );
+    },
+  });
+
+  const handleKhataCertificateFileChange = (event) => {
+    const file = event.target.files?.[0] || null;
+    if (!file) {
+      setKhataCertificateFile(null);
+      return;
+    }
+    const fileNameLower = String(file.name || "").toLowerCase();
+    const isExtensionValid = [".jpg", ".jpeg", ".png", ".pdf"].some((ext) =>
+      fileNameLower.endsWith(ext),
+    );
+    const allowedTypes = [
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "application/pdf",
+    ];
+    if (!allowedTypes.includes(file.type) && !isExtensionValid) {
+      setMessageType("error");
+      setMessage("Only JPG, PNG and PDF Khata Certificate files are allowed.");
+      event.target.value = "";
+      return;
+    }
+    const maximumFileSize = 15 * 1024 * 1024;
+    if (file.size > maximumFileSize) {
+      setMessageType("error");
+      setMessage("Khata Certificate file size must not exceed 15 MB.");
+      event.target.value = "";
+      return;
+    }
+    setKhataCertificateFile(file);
+  };
+
+  const uploadSurveySketchDocumentMutation = useMutation({
+    mutationFn: async () => {
+      let targetApplicationId = createdApplicationId ?? applicationId;
+      if (!surveySketchFile) {
+        throw new Error("Please select Survey Sketch file.");
+      }
+      if (!targetApplicationId) {
+        if (!formData.customerName.trim() || !formData.mobileNumber.trim()) {
+          throw new Error(
+            "Please enter Customer Name and Mobile Number before uploading Survey Sketch.",
+          );
+        }
+        const draftRes = unwrapResponse(
+          await rmApi.saveDraft(buildPayload(false)),
+        );
+        const draftData = draftRes?.data ?? draftRes;
+        targetApplicationId =
+          draftData?.id ||
+          draftData?.applicationId ||
+          draftData?.application?.id;
+        if (!targetApplicationId) {
+          throw new Error("Could not initialize lead draft.");
+        }
+        setCreatedApplicationId(Number(targetApplicationId));
+      }
+
+      const payload = new FormData();
+      payload.append("applicationId", String(Number(targetApplicationId)));
+      payload.append("documentType", "SURVEY_SKETCH");
+      payload.append("documentName", "Survey Sketch");
+      payload.append("documentSource", "RM_PORTAL");
+      payload.append("file", surveySketchFile);
+
+      const res = await rmApi.uploadDocument(payload);
+      return { res, targetApplicationId: Number(targetApplicationId) };
+    },
+    onSuccess: async (data) => {
+      const targetId =
+        data?.targetApplicationId || createdApplicationId || applicationId;
+      if (targetId && !createdApplicationId) {
+        setCreatedApplicationId(Number(targetId));
+      }
+      setMessageType("success");
+      setMessage("Survey Sketch uploaded successfully.");
+      setSurveySketchFile(null);
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["rm-documents"] }),
+        queryClient.invalidateQueries({ queryKey: ["application", targetId] }),
+      ]);
+    },
+    onError: (error) => {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to upload Survey Sketch.",
+      );
+    },
+  });
+
+  const handleSurveySketchFileChange = (event) => {
+    const file = event.target.files?.[0] || null;
+    if (!file) {
+      setSurveySketchFile(null);
+      return;
+    }
+    const fileNameLower = String(file.name || "").toLowerCase();
+    const isExtensionValid = [".jpg", ".jpeg", ".png", ".pdf"].some((ext) =>
+      fileNameLower.endsWith(ext),
+    );
+    const allowedTypes = [
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "application/pdf",
+    ];
+    if (!allowedTypes.includes(file.type) && !isExtensionValid) {
+      setMessageType("error");
+      setMessage("Only JPG, PNG and PDF Survey Sketch files are allowed.");
+      event.target.value = "";
+      return;
+    }
+    const maximumFileSize = 15 * 1024 * 1024;
+    if (file.size > maximumFileSize) {
+      setMessageType("error");
+      setMessage("Survey Sketch file size must not exceed 15 MB.");
+      event.target.value = "";
+      return;
+    }
+    setSurveySketchFile(file);
+  };
+
+  const uploadEcCertificateDocumentMutation = useMutation({
+    mutationFn: async () => {
+      let targetApplicationId = createdApplicationId ?? applicationId;
+      if (!ecCertificateFile) {
+        throw new Error("Please select EC Certificate file.");
+      }
+      if (!targetApplicationId) {
+        if (!formData.customerName.trim() || !formData.mobileNumber.trim()) {
+          throw new Error(
+            "Please enter Customer Name and Mobile Number before uploading EC Certificate.",
+          );
+        }
+        const draftRes = unwrapResponse(
+          await rmApi.saveDraft(buildPayload(false)),
+        );
+        const draftData = draftRes?.data ?? draftRes;
+        targetApplicationId =
+          draftData?.id ||
+          draftData?.applicationId ||
+          draftData?.application?.id;
+        if (!targetApplicationId) {
+          throw new Error("Could not initialize lead draft.");
+        }
+        setCreatedApplicationId(Number(targetApplicationId));
+      }
+
+      const payload = new FormData();
+      payload.append("applicationId", String(Number(targetApplicationId)));
+      payload.append("documentType", "EC_CERTIFICATE");
+      payload.append("documentName", "EC Certificate");
+      payload.append("documentSource", "RM_PORTAL");
+      payload.append("file", ecCertificateFile);
+
+      const res = await rmApi.uploadDocument(payload);
+      return { res, targetApplicationId: Number(targetApplicationId) };
+    },
+    onSuccess: async (data) => {
+      const targetId =
+        data?.targetApplicationId || createdApplicationId || applicationId;
+      if (targetId && !createdApplicationId) {
+        setCreatedApplicationId(Number(targetId));
+      }
+      setMessageType("success");
+      setMessage("EC Certificate uploaded successfully.");
+      setEcCertificateFile(null);
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["rm-documents"] }),
+        queryClient.invalidateQueries({ queryKey: ["application", targetId] }),
+      ]);
+    },
+    onError: (error) => {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to upload EC Certificate.",
+      );
+    },
+  });
+
+  const handleEcCertificateFileChange = (event) => {
+    const file = event.target.files?.[0] || null;
+    if (!file) {
+      setEcCertificateFile(null);
+      return;
+    }
+    const fileNameLower = String(file.name || "").toLowerCase();
+    const isExtensionValid = [".jpg", ".jpeg", ".png", ".pdf"].some((ext) =>
+      fileNameLower.endsWith(ext),
+    );
+    const allowedTypes = [
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "application/pdf",
+    ];
+    if (!allowedTypes.includes(file.type) && !isExtensionValid) {
+      setMessageType("error");
+      setMessage("Only JPG, PNG and PDF EC Certificate files are allowed.");
+      event.target.value = "";
+      return;
+    }
+    const maximumFileSize = 15 * 1024 * 1024;
+    if (file.size > maximumFileSize) {
+      setMessageType("error");
+      setMessage("EC Certificate file size must not exceed 15 MB.");
+      event.target.value = "";
+      return;
+    }
+    setEcCertificateFile(file);
+  };
+
+  const uploadApprovalPlanDocumentMutation = useMutation({
+    mutationFn: async () => {
+      let targetApplicationId = createdApplicationId ?? applicationId;
+      if (!approvalPlanFile) {
+        throw new Error("Please select Approval Plan file.");
+      }
+      if (!targetApplicationId) {
+        if (!formData.customerName.trim() || !formData.mobileNumber.trim()) {
+          throw new Error(
+            "Please enter Customer Name and Mobile Number before uploading Approval Plan.",
+          );
+        }
+        const draftRes = unwrapResponse(
+          await rmApi.saveDraft(buildPayload(false)),
+        );
+        const draftData = draftRes?.data ?? draftRes;
+        targetApplicationId =
+          draftData?.id ||
+          draftData?.applicationId ||
+          draftData?.application?.id;
+        if (!targetApplicationId) {
+          throw new Error("Could not initialize lead draft.");
+        }
+        setCreatedApplicationId(Number(targetApplicationId));
+      }
+
+      const payload = new FormData();
+      payload.append("applicationId", String(Number(targetApplicationId)));
+      payload.append("documentType", "APPROVAL_PLAN");
+      payload.append("documentName", "Approval Plan");
+      payload.append("documentSource", "RM_PORTAL");
+      payload.append("file", approvalPlanFile);
+
+      const res = await rmApi.uploadDocument(payload);
+      return { res, targetApplicationId: Number(targetApplicationId) };
+    },
+    onSuccess: async (data) => {
+      const targetId =
+        data?.targetApplicationId || createdApplicationId || applicationId;
+      if (targetId && !createdApplicationId) {
+        setCreatedApplicationId(Number(targetId));
+      }
+      setMessageType("success");
+      setMessage("Approval Plan uploaded successfully.");
+      setApprovalPlanFile(null);
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["rm-documents"] }),
+        queryClient.invalidateQueries({ queryKey: ["application", targetId] }),
+      ]);
+    },
+    onError: (error) => {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to upload Approval Plan.",
+      );
+    },
+  });
+
+  const handleApprovalPlanFileChange = (event) => {
+    const file = event.target.files?.[0] || null;
+    if (!file) {
+      setApprovalPlanFile(null);
+      return;
+    }
+    const fileNameLower = String(file.name || "").toLowerCase();
+    const isExtensionValid = [".jpg", ".jpeg", ".png", ".pdf"].some((ext) =>
+      fileNameLower.endsWith(ext),
+    );
+    const allowedTypes = [
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "application/pdf",
+    ];
+    if (!allowedTypes.includes(file.type) && !isExtensionValid) {
+      setMessageType("error");
+      setMessage("Only JPG, PNG and PDF Approval Plan files are allowed.");
+      event.target.value = "";
+      return;
+    }
+    const maximumFileSize = 15 * 1024 * 1024;
+    if (file.size > maximumFileSize) {
+      setMessageType("error");
+      setMessage("Approval Plan file size must not exceed 15 MB.");
+      event.target.value = "";
+      return;
+    }
+    setApprovalPlanFile(file);
+  };
+
   const [coApplicants, setCoApplicants] = useState([]);
 
   // Handler to update specific fields inside a specific co-applicant's index
   const handleCoApplicantChange = (index, event) => {
     const { name, value } = event.target;
-   const nextValue =
-  name === "panNumber" || name === "gstNumber"
-    ? value.toUpperCase()
-    : value;
+    const nextValue =
+      name === "panNumber" || name === "gstNumber"
+        ? value.toUpperCase()
+        : value;
 
-if (name === "gstNumber") {
-  setGstVerified(false);
-}
+    const resetVerification =
+      name === "mobile"
+        ? { mobileVerified: false, mobileOtpSent: false, mobileOtp: "" }
+        : name === "email"
+          ? { emailVerified: false, emailOtpSent: false, emailOtp: "" }
+          : name === "panNumber"
+            ? { panVerified: false }
+            : {};
     setCoApplicants((prev) =>
       prev.map((coApp, idx) =>
-        idx === index ? { ...coApp, [name]: nextValue } : coApp
-      )
+        idx === index
+          ? { ...coApp, [name]: nextValue, ...resetVerification }
+          : coApp,
+      ),
     );
+  };
+
+  const updateCoApplicant = (index, patch) => {
+    setCoApplicants((previous) =>
+      previous.map((item, itemIndex) =>
+        itemIndex === index ? { ...item, ...patch } : item,
+      ),
+    );
+  };
+
+  const ensureCoApplicantIsSaved = async (index) => {
+    const current = coApplicants[index];
+    if (current?.id) return Number(current.id);
+
+    let targetApplicationId = createdApplicationId ?? applicationId;
+    if (!targetApplicationId) {
+      const draftResponse = unwrapResponse(
+        await rmApi.saveDraft(buildPayload(false)),
+      );
+      const draft = draftResponse?.data ?? draftResponse;
+      targetApplicationId =
+        draft?.id || draft?.applicationId || draft?.application?.id;
+      if (!targetApplicationId) {
+        throw new Error(
+          "The draft was saved but no application ID was returned.",
+        );
+      }
+      setCreatedApplicationId(Number(targetApplicationId));
+      navigate(`/create-lead/${targetApplicationId}`, { replace: true });
+    }
+
+    const payload = buildCoApplicantsPayload().map((item, itemIndex) => ({
+      ...item,
+      // The legal name is replaced immediately after PAN OCR. The database row
+      // must exist first so phone/email verification can be linked to it.
+      name: item.name || `Co-applicant ${itemIndex + 1} - PAN pending`,
+    }));
+    const saveResponse = unwrapResponse(
+      await rmApi.saveCoApplicantsBulk(targetApplicationId, payload),
+    );
+    const savedRows = saveResponse?.data ?? saveResponse ?? [];
+    const saved = Array.isArray(savedRows) ? savedRows[index] : null;
+    const savedId = Number(saved?.id);
+    if (!Number.isInteger(savedId) || savedId <= 0) {
+      throw new Error(
+        "Co-applicant was saved but no co-applicant ID was returned.",
+      );
+    }
+    setCoApplicants((previous) =>
+      previous.map((item, itemIndex) =>
+        itemIndex === index
+          ? { ...item, id: savedId }
+          : {
+              ...item,
+              id: savedRows[itemIndex]?.id || item.id,
+            },
+      ),
+    );
+    return savedId;
+  };
+
+  const handleCoApplicantMobileOtp = async (
+    index,
+    verify = false,
+    otpOverride = "",
+    consentAccepted = false,
+  ) => {
+    const coApp = coApplicants[index];
+    if (!/^[6-9]\d{9}$/.test(String(coApp.mobile || "").trim())) {
+      setMessageType("error");
+      setMessage("Enter a valid 10-digit co-applicant mobile number.");
+      return;
+    }
+    const enteredOtp = otpOverride || coApp.mobileOtp;
+    if (verify && !consentAccepted) {
+      throw new Error("Please accept the consent before verifying the OTP.");
+    }
+    if (verify && !/^\d{6}$/.test(String(enteredOtp || ""))) {
+      setMessageType("error");
+      setMessage("Enter the 6-digit mobile OTP.");
+      return;
+    }
+    try {
+      const coApplicantId = await ensureCoApplicantIsSaved(index);
+      if (verify) {
+        await rmApi.verifyCoApplicantMobileOtp(coApplicantId, {
+          mobile: coApp.mobile.trim(),
+          otp: enteredOtp,
+          consentGiven: true,
+          consentText: CONSENT_TEXT,
+        });
+        updateCoApplicant(index, { mobileVerified: true });
+        setMessage("Co-applicant mobile number verified successfully.");
+      } else {
+        await rmApi.sendCoApplicantMobileOtp(coApplicantId, {
+          mobile: coApp.mobile.trim(),
+        });
+        updateCoApplicant(index, { mobileOtpSent: true, mobileOtp: "" });
+        setCoApplicantOtpModal({
+          open: true,
+          index,
+          channel: "mobile",
+          destination: `mobile ending ${coApp.mobile.slice(-4)}`,
+          otp: "",
+          consentAccepted: false,
+          error: "",
+          verifying: false,
+        });
+        setMessage("OTP sent to the co-applicant's mobile number.");
+      }
+      setMessageType("success");
+    } catch (error) {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Mobile verification failed.",
+      );
+      if (verify) throw error;
+    }
+  };
+
+  const handleCoApplicantEmailOtp = async (
+    index,
+    verify = false,
+    otpOverride = "",
+    consentAccepted = false,
+  ) => {
+    const coApp = coApplicants[index];
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(coApp.email || "").trim())) {
+      setMessageType("error");
+      setMessage("Enter a valid co-applicant email address.");
+      return;
+    }
+    const enteredOtp = otpOverride || coApp.emailOtp;
+    if (verify && !consentAccepted) {
+      throw new Error("Please accept the consent before verifying the OTP.");
+    }
+    if (verify && !/^\d{6}$/.test(String(enteredOtp || ""))) {
+      setMessageType("error");
+      setMessage("Enter the 6-digit email OTP.");
+      return;
+    }
+    try {
+      const coApplicantId = await ensureCoApplicantIsSaved(index);
+      if (verify) {
+        await rmApi.verifyCoApplicantEmailOtp(coApplicantId, {
+          email: coApp.email.trim(),
+          otp: enteredOtp,
+          sessionId: coApp.emailOtpSessionId,
+          consentGiven: true,
+          consentText: CONSENT_TEXT,
+        });
+        updateCoApplicant(index, { emailVerified: true });
+        setMessage("Co-applicant email address verified successfully.");
+      } else {
+        const response = unwrapResponse(
+          await rmApi.sendCoApplicantEmailOtp(coApplicantId, {
+            email: coApp.email.trim(),
+          }),
+        );
+        updateCoApplicant(index, {
+          emailOtpSent: true,
+          emailOtp: "",
+          emailOtpSessionId:
+            response?.data?.sessionId || response?.sessionId || null,
+        });
+        setCoApplicantOtpModal({
+          open: true,
+          index,
+          channel: "email",
+          destination: coApp.email,
+          otp: "",
+          consentAccepted: false,
+          error: "",
+          verifying: false,
+        });
+        setMessage("OTP sent to the co-applicant's email address.");
+      }
+      setMessageType("success");
+    } catch (error) {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Email verification failed.",
+      );
+      if (verify) throw error;
+    }
+  };
+
+  const handleVerifyCoApplicantOtpModal = async () => {
+    const modal = coApplicantOtpModal;
+    if (!modal.consentAccepted) {
+      setCoApplicantOtpModal((previous) => ({
+        ...previous,
+        error: "Please accept the consent to continue.",
+      }));
+      return;
+    }
+    if (!/^\d{6}$/.test(modal.otp)) {
+      setCoApplicantOtpModal((previous) => ({
+        ...previous,
+        error: "Enter the valid 6-digit OTP you received.",
+      }));
+      return;
+    }
+    setCoApplicantOtpModal((previous) => ({
+      ...previous,
+      verifying: true,
+      error: "",
+    }));
+    try {
+      if (modal.channel === "mobile") {
+        await handleCoApplicantMobileOtp(modal.index, true, modal.otp, true);
+      } else {
+        await handleCoApplicantEmailOtp(modal.index, true, modal.otp, true);
+      }
+      setCoApplicantOtpModal((previous) => ({
+        ...previous,
+        open: false,
+        verifying: false,
+      }));
+    } catch (error) {
+      setCoApplicantOtpModal((previous) => ({
+        ...previous,
+        verifying: false,
+        error:
+          error?.response?.data?.message ||
+          error?.message ||
+          "OTP verification failed.",
+      }));
+    }
+  };
+
+  const handleCoApplicantPanOcr = async (index) => {
+    const coApp = coApplicants[index];
+    if (!coApp.panFile) {
+      setMessageType("error");
+      setMessage("Upload a clear image or PDF of the co-applicant's PAN card.");
+      return;
+    }
+    updateCoApplicant(index, { panOcrLoading: true, panOcrError: "" });
+    try {
+      const payload = new FormData();
+      payload.append("imageUrl", coApp.panFile);
+      payload.append("clientRefId", String(coApp.id || `CO-PAN-${Date.now()}`));
+      const response = unwrapResponse(await rmApi.panOcr(payload));
+      const extracted = response?.data ?? response;
+      const panNumber = readPanOcrValue(extracted, [
+        "panNumber",
+        "pan",
+        "pan_number",
+        "idNumber",
+        "documentNumber",
+      ]);
+      const name = readPanOcrValue(extracted, [
+        "name",
+        "fullName",
+        "customerName",
+        "applicantName",
+        "nameOnPan",
+      ]);
+      if (
+        !name ||
+        !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(String(panNumber).toUpperCase())
+      ) {
+        throw new Error(
+          "We could not clearly read the PAN card. Please re-upload a clearer, glare-free image with all four corners visible.",
+        );
+      }
+      updateCoApplicant(index, {
+        name: String(name).trim(),
+        panNumber: String(panNumber).trim().toUpperCase(),
+        panOcrLoading: false,
+        panOcrError: "",
+      });
+      setMessageType("success");
+      setMessage(
+        "PAN read successfully. Co-Applicant Name has been auto-filled.",
+      );
+    } catch (error) {
+      const errorMessage =
+        error?.message ||
+        "We could not clearly read the PAN card. Please re-upload a clearer image.";
+      updateCoApplicant(index, {
+        panOcrLoading: false,
+        panOcrError: errorMessage,
+      });
+      setMessageType("error");
+      setMessage(errorMessage);
+    }
+  };
+
+  const handleCoApplicantIdentityLink = async (index) => {
+    const coApp = coApplicants[index];
+    if (!coApp.mobileVerified || (coApp.email && !coApp.emailVerified)) {
+      setMessageType("error");
+      setMessage(
+        "Verify the co-applicant's mobile number and email before sending the identity link.",
+      );
+      return;
+    }
+    try {
+      const coApplicantId = await ensureCoApplicantIsSaved(index);
+      await rmApi.initCoApplicantAadhaar(coApplicantId, {
+        channel: "DIGILOCKER",
+      });
+      updateCoApplicant(index, { identityStatus: "INITIATED" });
+      setMessageType("success");
+      setMessage(
+        "Secure DigiLocker identity link sent directly to the co-applicant.",
+      );
+    } catch (error) {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to send the identity verification link.",
+      );
+    }
+  };
+
+  const handleCoApplicantPanVerify = async (index) => {
+    const coApp = coApplicants[index];
+    if (
+      !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(
+        String(coApp.panNumber || "")
+          .trim()
+          .toUpperCase(),
+      )
+    ) {
+      setMessageType("error");
+      setMessage("Enter or extract a valid 10-character PAN number.");
+      return;
+    }
+    if (!String(coApp.name || "").trim()) {
+      setMessageType("error");
+      setMessage(
+        "Upload a clear PAN card so the legal name can be extracted before verification.",
+      );
+      return;
+    }
+    try {
+      const coApplicantId = await ensureCoApplicantIsSaved(index);
+      await rmApi.verifyCoApplicantPan(coApplicantId, {
+        panNumber: coApp.panNumber.trim().toUpperCase(),
+        name: coApp.name.trim(),
+      });
+      updateCoApplicant(index, { panVerified: true });
+      setMessageType("success");
+      setMessage("Co-applicant PAN verified successfully.");
+    } catch (error) {
+      updateCoApplicant(index, { panVerified: false });
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "PAN verification failed.",
+      );
+    }
   };
 
   // Append a new empty co-applicant structure to the array
@@ -426,14 +2803,9 @@ if (name === "gstNumber") {
     setCoApplicants((prev) => [
       ...prev,
       {
-        name: "",
-        mobile: "",
-        email: "",
-        panNumber: "",
-        aadhaarNumber: "",
+        ...emptyCoApplicantForm,
         relationship: "SPOUSE",
         occupation: "SELF_EMPLOYED",
-        monthlyIncome: "",
       },
     ]);
   };
@@ -443,20 +2815,20 @@ if (name === "gstNumber") {
     setCoApplicants((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-
   const [contactPersons, setContactPersons] = useState([]);
-
 
   const buildCoApplicantsPayload = () => {
     return coApplicants.map((coApp) => ({
+      id: coApp.id || undefined,
       name: coApp.name.trim(),
       mobile: coApp.mobile.trim(),
       email: coApp.email?.trim() || undefined,
       panNumber: coApp.panNumber?.trim().toUpperCase() || undefined,
-      aadhaarNumber: coApp.aadhaarNumber?.trim() || undefined,
       relationship: coApp.relationship,
       occupation: coApp.occupation || undefined,
-      monthlyIncome: coApp.monthlyIncome ? Number(coApp.monthlyIncome) : undefined,
+      monthlyIncome: coApp.monthlyIncome
+        ? Number(coApp.monthlyIncome)
+        : undefined,
     }));
   };
 
@@ -465,8 +2837,8 @@ if (name === "gstNumber") {
     const { name, value } = event.target;
     setContactPersons((prev) =>
       prev.map((contact, idx) =>
-        idx === index ? { ...contact, [name]: value } : contact
-      )
+        idx === index ? { ...contact, [name]: value } : contact,
+      ),
     );
   };
 
@@ -476,8 +2848,7 @@ if (name === "gstNumber") {
         return (
           String(contact.name || "").trim() ||
           String(contact.mobile || "").trim() ||
-          String(contact.email || "").trim() ||
-          String(contact.designation || "").trim()
+          String(contact.referenceType || "").trim()
         );
       })
       .map((contact) => ({
@@ -485,12 +2856,11 @@ if (name === "gstNumber") {
         applicationId: Number(targetApplicationId),
         name: String(contact.name || "").trim(),
         mobile: String(contact.mobile || "").trim(),
-        email: String(contact.email || "").trim() || undefined,
-        designation: String(contact.designation || "").trim() || undefined,
-        relationship: contact.relationship || "BUSINESS_ASSOCIATE",
+        referenceType: contact.referenceType || "Purchaser",
+        relationship:
+          contact.referenceType || contact.relationship || "Purchaser",
       }));
   };
-
 
   // Append a new empty contact person structure to the array
   const handleAddContactPerson = () => {
@@ -500,9 +2870,8 @@ if (name === "gstNumber") {
         id: null,
         name: "",
         mobile: "",
-        email: "",
-        designation: "",
-        relationship: "BUSINESS_ASSOCIATE",
+        referenceType: "Purchaser",
+        relationship: "Purchaser",
       },
     ]);
   };
@@ -518,8 +2887,8 @@ if (name === "gstNumber") {
         setMessageType("error");
         setMessage(
           error?.response?.data?.message ||
-          error?.message ||
-          "Unable to delete contact person.",
+            error?.message ||
+            "Unable to delete contact person.",
         );
         return;
       }
@@ -528,9 +2897,87 @@ if (name === "gstNumber") {
     setContactPersons((prev) => prev.filter((_, idx) => idx !== index));
   };
 
+  const [familyMembers, setFamilyMembers] = useState([]);
 
+  // Handler to update specific fields inside a specific family member's index
+  const handleFamilyMemberChange = (index, event) => {
+    const { name, value } = event.target;
+    setFamilyMembers((prev) =>
+      prev.map((member, idx) =>
+        idx === index ? { ...member, [name]: value } : member,
+      ),
+    );
+  };
 
+  const buildFamilyMembersPayload = (targetApplicationId) => {
+    return familyMembers
+      .filter((member) => {
+        return (
+          String(member.name || "").trim() ||
+          String(member.relation || "").trim() ||
+          String(member.age || "").trim() ||
+          String(member.occupation || "").trim() ||
+          String(member.income || "").trim()
+        );
+      })
+      .map((member) => ({
+        id: member.id || undefined,
+        applicationId: Number(targetApplicationId),
+        name: String(member.name || "").trim(),
+        relation: member.relation || "Brother",
+        age:
+          member.age !== "" &&
+          member.age !== undefined &&
+          !isNaN(Number(member.age))
+            ? Number(member.age)
+            : undefined,
+        occupation: member.occupation
+          ? String(member.occupation).trim()
+          : undefined,
+        income:
+          member.income !== "" &&
+          member.income !== undefined &&
+          !isNaN(Number(member.income))
+            ? Number(member.income)
+            : undefined,
+      }));
+  };
 
+  // Append a new empty family member structure to the array
+  const handleAddFamilyMember = () => {
+    setFamilyMembers((prev) => [
+      ...prev,
+      {
+        id: null,
+        name: "",
+        relation: "Brother",
+        age: "",
+        occupation: "",
+        income: "",
+      },
+    ]);
+  };
+
+  // Remove a specific family member card by index
+  const handleRemoveFamilyMember = async (index) => {
+    const member = familyMembers[index];
+
+    if (member?.id) {
+      try {
+        await rmApi.deleteFamilyMember(member.id);
+      } catch (error) {
+        setMessageType("error");
+        setMessage(
+          error?.response?.data?.message ||
+            error?.message ||
+            "Unable to delete family member.",
+        );
+        return;
+      }
+    }
+
+    setFamilyMembers((prev) => prev.filter((_, idx) => idx !== index));
+  };
 
   const applicationQuery = useQuery({
     queryKey: ["application", applicationId],
@@ -559,23 +3006,20 @@ if (name === "gstNumber") {
     const profile = application.customerProfile || {};
 
     const categoryFromType = String(
-      application.propertyType ||
-      profile.propertyType ||
-      ""
+      application.propertyType || profile.propertyType || "",
     )
       .split(" - ")[0]
       .trim();
 
     const propertyCategory = normalizePropertyCategory(
       application.propertyCategory ||
-      profile.propertyCategory ||
-      categoryFromType
+        profile.propertyCategory ||
+        categoryFromType,
     );
 
     const propertyType = normalizePropertyType(
-      application.propertyType ||
-      profile.propertyType,
-      propertyCategory
+      application.propertyType || profile.propertyType,
+      propertyCategory,
     );
 
     setCreatedApplicationId(Number(application.id || applicationId));
@@ -591,28 +3035,33 @@ if (name === "gstNumber") {
           .trim() ||
         "",
 
-      mobileNumber:
-        application.mobile ||
-        application.mobileNumber ||
-        profile.mobile ||
+      customerType:
+        application.customerType || profile.customerType || "INDIVIDUAL",
+
+      dob:
+        application.dob ||
+        profile.dob ||
+        (application.dateOfBirth
+          ? String(application.dateOfBirth).slice(0, 10)
+          : "") ||
+        (profile.dob ? String(profile.dob).slice(0, 10) : "") ||
         "",
 
-      emailId:
-        application.email ||
-        application.emailId ||
-        profile.email ||
-        "",
+      gender: application.gender || profile.gender || "",
+
+      maritalStatus: application.maritalStatus || profile.maritalStatus || "",
+
+      nationality: application.nationality || profile.nationality || "INDIAN",
+
+      mobileNumber:
+        application.mobile || application.mobileNumber || profile.mobile || "",
+
+      emailId: application.email || application.emailId || profile.email || "",
 
       panNumber:
-        application.pan ||
-        application.panNumber ||
-        profile.panNumber ||
-        "",
+        application.pan || application.panNumber || profile.panNumber || "",
 
-      aadhaarNumber:
-        application.aadhaarNumber ||
-        profile.aadhaarNumber ||
-        "",
+      aadhaarNumber: application.aadhaarNumber || profile.aadhaarNumber || "",
 
       occupation:
         application.occupationType ||
@@ -620,15 +3069,223 @@ if (name === "gstNumber") {
         application.occupation ||
         "SELF_EMPLOYED",
 
-      businessName:
-        application.businessName ||
-        profile.businessName ||
-        "",
+      constitution:
+        application.constitution || profile.constitution || "INDIVIDUAL",
+
+      businessName: application.businessName || profile.businessName || "",
       gstNumber:
         application.gstNumber ||
         application.gst_number ||
         profile.gstNumber ||
         profile.gst_number ||
+        "",
+
+      natureOfBusiness: (() => {
+        const raw =
+          application.natureOfBusiness ||
+          profile.natureOfBusiness ||
+          application.nature_of_business ||
+          profile.nature_of_business ||
+          "";
+        if (!raw) return "";
+        return NATURE_OF_BUSINESS_OPTIONS.includes(raw) ? raw : "Other";
+      })(),
+
+      otherNatureOfBusiness: (() => {
+        const raw =
+          application.natureOfBusiness ||
+          profile.natureOfBusiness ||
+          application.nature_of_business ||
+          profile.nature_of_business ||
+          "";
+        if (!raw) return "";
+        return NATURE_OF_BUSINESS_OPTIONS.includes(raw) ? "" : raw;
+      })(),
+
+      businessVintage:
+        application.businessVintage ||
+        profile.businessVintage ||
+        application.business_vintage ||
+        profile.business_vintage ||
+        "",
+
+      businessAddress:
+        application.businessAddress ||
+        profile.businessAddress ||
+        application.business_address ||
+        profile.business_address ||
+        "",
+
+      udyamNumber:
+        application.udyamNumber ||
+        profile.udyamNumber ||
+        application.udyam_number ||
+        profile.udyam_number ||
+        "",
+
+      monthlyIncome:
+        application.monthlyIncome ??
+        profile.monthlyIncome ??
+        application.monthly_income ??
+        profile.monthly_income ??
+        "",
+
+      monthlySales:
+        application.monthlySales ??
+        profile.monthlySales ??
+        application.monthly_sales ??
+        profile.monthly_sales ??
+        "",
+
+      monthlyProfit:
+        application.monthlyProfit ??
+        profile.monthlyProfit ??
+        application.monthly_profit ??
+        profile.monthly_profit ??
+        "",
+
+      residenceAddressLine1:
+        application.residenceAddressLine1 ||
+        profile.residenceAddressLine1 ||
+        application.residence_address_line1 ||
+        profile.residence_address_line1 ||
+        profile.currentAddress ||
+        "",
+
+      residenceAddressLine2:
+        application.residenceAddressLine2 ||
+        profile.residenceAddressLine2 ||
+        application.residence_address_line2 ||
+        profile.residence_address_line2 ||
+        "",
+
+      residenceLandmark:
+        application.residenceLandmark ||
+        profile.residenceLandmark ||
+        application.residence_landmark ||
+        profile.residence_landmark ||
+        "",
+
+      residenceCity:
+        application.residenceCity ||
+        profile.residenceCity ||
+        application.residence_city ||
+        profile.residence_city ||
+        profile.currentCity ||
+        "",
+
+      residenceDistrict:
+        application.residenceDistrict ||
+        profile.residenceDistrict ||
+        application.residence_district ||
+        profile.residence_district ||
+        "",
+
+      residenceState:
+        application.residenceState ||
+        profile.residenceState ||
+        application.residence_state ||
+        profile.residence_state ||
+        profile.currentState ||
+        "",
+
+      residencePincode:
+        application.residencePincode ||
+        profile.residencePincode ||
+        application.residence_pincode ||
+        profile.residence_pincode ||
+        profile.currentPincode ||
+        "",
+
+      gramPanchayatCorporation:
+        application.gramPanchayatOrCorporation ||
+        profile.gramPanchayatOrCorporation ||
+        application.gram_panchayat_or_corporation ||
+        profile.gram_panchayat_or_corporation ||
+        "",
+
+      residenceType:
+        application.residenceType ||
+        profile.residenceType ||
+        application.residence_type ||
+        profile.residence_type ||
+        "",
+
+      propertyOwnerName:
+        application.propertyOwnerName ||
+        profile.propertyOwnerName ||
+        application.property_owner_name ||
+        profile.property_owner_name ||
+        "",
+
+      relationshipWithApplicant:
+        application.relationshipWithApplicant ||
+        profile.relationshipWithApplicant ||
+        application.relationship_with_applicant ||
+        profile.relationship_with_applicant ||
+        "",
+
+      plotSize:
+        application.plotSize ||
+        profile.plotSize ||
+        application.plot_size ||
+        profile.plot_size ||
+        "",
+
+      areaSqFt:
+        application.areaSqFt ||
+        profile.areaSqFt ||
+        application.area_sq_ft ||
+        profile.area_sq_ft ||
+        "",
+
+      governmentValue:
+        application.governmentValue ??
+        profile.governmentValue ??
+        application.government_value ??
+        profile.government_value ??
+        "",
+
+      typeOfStructure:
+        application.typeOfStructure ||
+        profile.typeOfStructure ||
+        application.type_of_structure ||
+        profile.type_of_structure ||
+        "",
+
+      plotDemarcated:
+        application.plotDemarcated ||
+        profile.plotDemarcated ||
+        application.plot_demarcated ||
+        profile.plot_demarcated ||
+        "",
+
+      propertyUsageType:
+        application.propertyUsageType ||
+        profile.propertyUsageType ||
+        application.property_usage_type ||
+        profile.property_usage_type ||
+        "",
+
+      premisesType:
+        application.premisesType ||
+        profile.premisesType ||
+        application.premises_type ||
+        profile.premises_type ||
+        "",
+
+      occupiedBy:
+        application.occupiedBy ||
+        profile.occupiedBy ||
+        application.occupied_by ||
+        profile.occupied_by ||
+        "",
+
+      constructionStatus:
+        application.constructionStatus ||
+        profile.constructionStatus ||
+        application.construction_status ||
+        profile.construction_status ||
         "",
 
       propertyCategory,
@@ -642,9 +3299,7 @@ if (name === "gstNumber") {
         "",
 
       propertyAddress:
-        application.propertyAddress ||
-        profile.propertyAddress ||
-        "",
+        application.propertyAddress || profile.propertyAddress || "",
 
       city:
         application.propertyCity ||
@@ -667,60 +3322,45 @@ if (name === "gstNumber") {
 
     setPanVerified(
       toBoolean(application.panVerified) ||
-      toBoolean(application.customerProfile?.panVerified) ||
-      toBoolean(profile.panVerified)
+        toBoolean(application.customerProfile?.panVerified) ||
+        toBoolean(profile.panVerified),
     );
 
     setOtpVerified(
       toBoolean(application.mobileVerified) ||
-      toBoolean(application.customerProfile?.mobileVerified) ||
-      toBoolean(profile.mobileVerified)
+        toBoolean(application.customerProfile?.mobileVerified) ||
+        toBoolean(profile.mobileVerified),
     );
 
     setEmailOtpVerified(
       toBoolean(application.emailVerified) ||
-      toBoolean(application.customerProfile?.emailVerified) ||
-      toBoolean(profile.emailVerified)
+        toBoolean(application.customerProfile?.emailVerified) ||
+        toBoolean(profile.emailVerified),
     );
   }, [applicationId, applicationQuery.data]);
 
-
-  const hasPrefilledFromState = Boolean(location?.state?.formData);
-
   useEffect(() => {
-    if (
-      !emailOtpModal.open ||
-      emailOtpModal.resendAfterSeconds <= 0
-    ) {
+    if (!emailOtpModal.open || emailOtpModal.resendAfterSeconds <= 0) {
       return;
     }
 
     const interval = window.setInterval(() => {
       setEmailOtpModal((previous) => ({
         ...previous,
-        resendAfterSeconds: Math.max(
-          previous.resendAfterSeconds - 1,
-          0,
-        ),
+        resendAfterSeconds: Math.max(previous.resendAfterSeconds - 1, 0),
       }));
     }, 1000);
 
     return () => {
       window.clearInterval(interval);
     };
-  }, [
-    emailOtpModal.open,
-    emailOtpModal.resendAfterSeconds,
-  ]);
+  }, [emailOtpModal.open, emailOtpModal.resendAfterSeconds]);
 
   useEffect(() => {
     if (!applicationId) return;
 
     const applicationResponse = unwrapResponse(applicationQuery.data);
-    const application =
-      applicationResponse?.data ??
-      applicationResponse ??
-      {};
+    const application = applicationResponse?.data ?? applicationResponse ?? {};
 
     const profileResponse = unwrapResponse(customerProfileQuery.data);
     const profile = profileResponse?.data ?? profileResponse ?? {};
@@ -739,11 +3379,7 @@ if (name === "gstNumber") {
 
     setOtpVerified(mobileIsVerified);
     setEmailOtpVerified(emailIsVerified);
-  }, [
-    applicationId,
-    applicationQuery.data,
-    customerProfileQuery.data,
-  ]);
+  }, [applicationId, applicationQuery.data, customerProfileQuery.data]);
 
   // Automatically load co-applicants from the DB for existing leads
   useEffect(() => {
@@ -756,21 +3392,42 @@ if (name === "gstNumber") {
         const rows = result?.data ?? result ?? [];
 
         if (Array.isArray(rows) && rows.length > 0) {
+          const statusRows = await Promise.all(
+            rows.map(async (row) => {
+              try {
+                const statusResponse = unwrapResponse(
+                  await rmApi.getCoApplicantAadhaarStatus(row.id),
+                );
+                return statusResponse?.data ?? statusResponse ?? {};
+              } catch {
+                return {};
+              }
+            }),
+          );
           setCoApplicants(
-            rows.map((row) => ({
+            rows.map((row, rowIndex) => ({
+              ...emptyCoApplicantForm,
+              id: row.id,
               name: row.name || "",
               mobile: row.mobile || "",
               email: row.email || "",
               panNumber: row.panNumber || row.pan_number || "",
-              aadhaarNumber: row.aadhaarNumber || row.aadhaar_number || "",
               relationship: row.relationship || "SPOUSE",
               occupation: row.occupation || "SELF_EMPLOYED",
               monthlyIncome: row.monthlyIncome ? String(row.monthlyIncome) : "",
-            }))
+              mobileVerified: statusRows[rowIndex]?.mobileStatus === "VERIFIED",
+              emailVerified: statusRows[rowIndex]?.emailStatus === "VERIFIED",
+              panVerified: statusRows[rowIndex]?.panStatus === "VERIFIED",
+              identityStatus:
+                statusRows[rowIndex]?.aadhaarStatus || "NOT_INITIATED",
+            })),
           );
         }
       } catch (error) {
-        console.error("Failed to recover co-applicant dataset tracking lines:", error);
+        console.error(
+          "Failed to recover co-applicant dataset tracking lines:",
+          error,
+        );
       }
     };
 
@@ -794,9 +3451,16 @@ if (name === "gstNumber") {
               id: row.id,
               name: row.name || "",
               mobile: row.mobile || "",
-              email: row.email || "",
-              designation: row.designation || "",
-              relationship: row.relationship || "BUSINESS_ASSOCIATE",
+              referenceType:
+                row.referenceType ||
+                row.reference_type ||
+                row.relationship ||
+                "Purchaser",
+              relationship:
+                row.referenceType ||
+                row.reference_type ||
+                row.relationship ||
+                "Purchaser",
             })),
           );
         }
@@ -808,137 +3472,41 @@ if (name === "gstNumber") {
     fetchExistingContactPersons();
   }, [applicationId]);
 
+  // Family Members: Automatically load family members for existing leads
+  useEffect(() => {
+    if (!applicationId) return;
 
+    const fetchExistingFamilyMembers = async () => {
+      try {
+        const response = await rmApi.getFamilyMembers(applicationId);
+        const result = unwrapResponse(response);
+        const rows = result?.data ?? result ?? [];
 
-  const sendOtpMutation = useMutation({
-    mutationFn: () =>
-      rmApi.sendOtp({
-        mobile: formData.mobileNumber,
-      }),
-    onSuccess: (response) => {
-      const result = unwrapResponse(response);
-      setMessageType("success");
-      setMessage(result.message || "OTP sent successfully.");
-
-      setOtpModal({
-        open: true,
-        sentMobileMasked: formData.mobileNumber ? `XXXXXX${formData.mobileNumber.slice(-4)}` : "",
-        resendAfterSeconds: 30,
-        expiresInSeconds: 300,
-      });
-      setOtpCode(Array(6).fill(""));
-      setOtpError("");
-    },
-    onError: (error) => {
-      const msg = error?.response?.data?.message || error?.message || "Failed to send OTP.";
-      setMessageType("error");
-      setMessage(msg);
-
-      const friendly = String(msg).includes('MOBILE_OTP_TEMPLATE_ID')
-        ? 'OTP provider is misconfigured on server. Please contact admin.'
-        : msg;
-
-      setOtpPopup({
-        open: true,
-        title: "OTP Failed",
-        body: friendly,
-        severity: "error",
-      });
-    },
-  });
-
-
-
-  const handleSendOtp = () => {
-    if (otpVerified) return;
-    if (!/^[6-9]\d{9}$/.test(formData.mobileNumber)) {
-      setMessageType("error");
-      setMessage("Enter a valid mobile number.");
-      return;
-    }
-    sendOtpMutation.mutate();
-  };
-
-  const invalidateVerificationQueries = async (id) => {
-    if (!id) return;
-
-    await Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: ["customer-profile", String(id)],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: ["customer-profile", Number(id)],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: ["application", String(id)],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: ["application", Number(id)],
-      }),
-    ]);
-  };
-
-
-  const verifyOtpAndCreateMutation = useMutation({
-    mutationFn: () => {
-      const payload = {
-        customerName: formData.customerName,
-        mobile: formData.mobileNumber,
-        otp: otpCode.join(""),
-        consentText: consentAccepted ? CONSENT_TEXT : "",
-      };
-
-      return rmApi.verifyOtpAndCreate(payload);
-    },
-
-    onSuccess: async (res) => {
-      const result = unwrapResponse(res);
-      const created = result?.data ?? result;
-
-      setMessageType("success");
-      setMessage("✓ Lead created successfully");
-
-      setOtpModal((p) => ({ ...p, open: false }));
-      setConsentAccepted(false);
-      setOtpCode(Array(6).fill(""));
-      setOtpError("");
-
-      const newId =
-        created?.applicationId ??
-        created?.application?.id ??
-        created?.id;
-
-      const newNumber = created?.applicationNumber;
-
-      if (newId) {
-        setCreatedApplicationId(newId);
-        setApplicationNumber(newNumber || "");
-        setOtpVerified(true);
-
-        await invalidateVerificationQueries(newId);
-
-        setMessageType("success");
-        setMessage("✓ Mobile verified successfully.");
-
-        if (!applicationId) {
-          // Stay on the same CreateLead page by re-loading it with the newly created applicationId
-          navigate(`/create-lead/${newId}`, {
-            replace: true,
-          });
-          return;
+        if (Array.isArray(rows)) {
+          setFamilyMembers(
+            rows.map((row) => ({
+              id: row.id,
+              name: row.name || "",
+              relation: row.relation || "Brother",
+              age:
+                row.age !== null && row.age !== undefined
+                  ? String(row.age)
+                  : "",
+              occupation: row.occupation || "",
+              income:
+                row.income !== null && row.income !== undefined
+                  ? String(row.income)
+                  : "",
+            })),
+          );
         }
+      } catch (error) {
+        console.error("Failed to load family members:", error);
       }
-    },
+    };
 
-    onError: (error) => {
-      const msg =
-        error?.response?.data?.message ||
-        error?.message ||
-        "Invalid OTP";
-
-      setOtpError(msg);
-    },
-  });
+    fetchExistingFamilyMembers();
+  }, [applicationId]);
 
   const workflowQuery = useQuery({
     queryKey: ["rm-workflow", applicationId],
@@ -952,90 +3520,17 @@ if (name === "gstNumber") {
     return buildWorkflowTimeline(response?.data ?? response ?? {});
   }, [workflowQuery.data]);
 
-  // const calculated = useMemo(() => {
-  //   const income = Number(formData.monthlyIncome || 0);
-  //   const obligations = Number(formData.monthlyObligations || 0);
-  //   const requested = Number(formData.requestedAmount || 0);
-  //   const propertyValue = Number(formData.propertyValue || 0);
-
-  //   const foir = income > 0 ? (obligations / income) * 100 : 0;
-  //   const ltv = propertyValue > 0 ? (requested / propertyValue) * 100 : 0;
-
-  //   const roi = 10.5;
-  //   const tenure = Number(formData.requestedTenure || 120);
-  //   const monthlyRate = roi / 12 / 100;
-  //   const power = Math.pow(1 + monthlyRate, tenure);
-  //   const emi = requested > 0 && tenure > 0 ? (requested * monthlyRate * power) / (power - 1) : 0;
-
-  //   return {
-  //     foir,
-  //     ltv,
-  //     roi,
-  //     tenure,
-  //     emi: Number.isFinite(emi) ? emi : 0,
-  //   };
-  // }, [formData]);
-
-  const propertyTypeOptions = PROPERTY_TYPE[formData.propertyCategory] || [];
-
-  const buildPayload = (isPatchUpdate = false) => {
-    const basePayload = {
-      customerName: formData.customerName.trim() || undefined,
-      mobile: formData.mobileNumber.trim() || undefined,
-      email: formData.emailId.trim() || undefined,
-      pan: formData.panNumber.trim() || undefined,
-      aadhaarNumber: formData.aadhaarNumber.trim() || undefined,
-      occupationType: formData.occupation,
-      businessName: formData.businessName.trim() || undefined,
-      gstNumber: formData.gstNumber.trim() || undefined,
-      propertyCategory: formData.propertyCategory || undefined,
-      propertyType: formData.propertyType ? `${formData.propertyCategory} - ${formData.propertyType}` : undefined,
-      marketValue: formData.propertyValue ? Number(formData.propertyValue) : undefined,
-      propertyAddress: formData.propertyAddress.trim() || undefined,
-      propertyCity: formData.city.trim() || undefined,
-      propertyState: formData.state.trim() || undefined,
-      propertyPincode: formData.pinCode.trim() || undefined,
-    };
-
-    if (isPatchUpdate) {
-      const allowedPatchFields = [
-        "customerName",
-        "mobile",
-        "email",
-        "pan",
-        "aadhaarNumber",
-        "occupationType",
-        "businessName",
-        "propertyCategory",
-        "propertyType",
-        "marketValue",
-        "propertyAddress",
-        "propertyCity",
-        "propertyState",
-        "propertyPincode",
-
-      ];
-      const filteredPayload = {};
-      allowedPatchFields.forEach((field) => {
-        if (basePayload[field] !== undefined) {
-          filteredPayload[field] = basePayload[field];
-        }
-      });
-      return filteredPayload;
-    }
-    return basePayload;
-  };
-
   const validateFullSubmission = () => {
     const errors = [];
     if (!formData.customerName.trim()) errors.push("Customer Name is required");
-    if (!/^[6-9]\d{9}$/.test(formData.mobileNumber.trim())) errors.push("Valid Mobile number is required");
-    if (!formData.panNumber.trim()) errors.push("PAN Number is required");
-    if (!formData.aadhaarNumber.trim()) errors.push("Aadhaar Number is required");
+    if (!/^[6-9]\d{9}$/.test(formData.mobileNumber.trim()))
+      errors.push("Valid Mobile number is required");
     if (!formData.occupation) errors.push("Occupation is required");
-    if (!formData.propertyType?.trim()) errors.push("Property Type is required");
+    if (!formData.propertyType?.trim())
+      errors.push("Property Type is required");
     if (!formData.propertyValue) errors.push("Property Value is required");
-    if (!formData.propertyAddress.trim()) errors.push("Property Address is required");
+    if (!formData.propertyAddress.trim())
+      errors.push("Property Address is required");
     if (!formData.city.trim()) errors.push("City is required");
     if (!formData.state.trim()) errors.push("State is required");
     if (!formData.pinCode.trim()) errors.push("PIN Code is required");
@@ -1048,8 +3543,6 @@ if (name === "gstNumber") {
     return true;
   };
 
-
-
   const saveContactPersonsForApplication = async (targetApplicationId) => {
     if (!targetApplicationId) return;
 
@@ -1060,9 +3553,9 @@ if (name === "gstNumber") {
         applicationId: Number(targetApplicationId),
         name: contact.name,
         mobile: contact.mobile,
-        email: contact.email,
-        designation: contact.designation,
-        relationship: contact.relationship,
+        referenceType: contact.referenceType || "Purchaser",
+        relationship:
+          contact.referenceType || contact.relationship || "Purchaser",
       };
 
       if (!finalPayload.name || !finalPayload.mobile) {
@@ -1077,32 +3570,67 @@ if (name === "gstNumber") {
     }
   };
 
+  const saveFamilyMembersForApplication = async (targetApplicationId) => {
+    if (!targetApplicationId) return;
 
+    const payload = buildFamilyMembersPayload(targetApplicationId);
+
+    for (const member of payload) {
+      if (!member.name) continue;
+
+      const finalPayload = {
+        applicationId: Number(targetApplicationId),
+        name: member.name,
+        relation: member.relation || "Brother",
+        age: member.age,
+        occupation: member.occupation,
+        income: member.income,
+      };
+
+      if (member.id) {
+        await rmApi.updateFamilyMember(member.id, finalPayload);
+      } else {
+        await rmApi.createFamilyMember(finalPayload);
+      }
+    }
+  };
 
   // =========================================================================
   // UPDATE 1: saveNewDraftMutation
   // =========================================================================
   const saveNewDraftMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: (customFollowUp) => {
       if (createdApplicationId != null) {
-        return rmApi.updateApplication(createdApplicationId, buildPayload(true));
+        return rmApi.updateApplication(
+          createdApplicationId,
+          buildPayload(true, customFollowUp),
+        );
       }
-      return rmApi.saveDraft(buildPayload(false));
+      return rmApi.saveDraft(buildPayload(false, customFollowUp));
     },
     onSuccess: async (response) => {
       const result = unwrapResponse(response);
       const created = result?.data ?? result;
-      const newApplicationId = created?.id || created?.applicationId || created?.application?.id;
+      const newApplicationId =
+        created?.id || created?.applicationId || created?.application?.id;
 
       // --- FIXED INTEGRATION ROW ---
-      const targetId = newApplicationId || createdApplicationId || applicationId;
+      const targetId =
+        newApplicationId || createdApplicationId || applicationId;
 
       if (targetId) {
         try {
-          await rmApi.saveCoApplicantsBulk(targetId, buildCoApplicantsPayload());
+          await rmApi.saveCoApplicantsBulk(
+            targetId,
+            buildCoApplicantsPayload(),
+          );
           await saveContactPersonsForApplication(targetId);
+          await saveFamilyMembersForApplication(targetId);
         } catch (err) {
-          console.error("Co-applicant/contact person synchronization failed during creation:", err);
+          console.error(
+            "Co-applicant/contact person/family member synchronization failed during creation:",
+            err,
+          );
         }
       }
       // --- END FIXED INTEGRATION ---
@@ -1113,7 +3641,7 @@ if (name === "gstNumber") {
       ]);
 
       setMessageType("success");
-      setMessage("Draft entry saved successfully.");
+      setMessage("Draft entry and next follow-up saved successfully.");
       if (newApplicationId) {
         navigate(`/create-lead/${newApplicationId}`, { replace: true });
       } else {
@@ -1122,7 +3650,9 @@ if (name === "gstNumber") {
     },
     onError: (error) => {
       setMessageType("error");
-      setMessage(error?.message || "Failed running quick draft sync operation.");
+      setMessage(
+        error?.message || "Failed running quick draft sync operation.",
+      );
     },
   });
 
@@ -1130,10 +3660,10 @@ if (name === "gstNumber") {
   // UPDATE 2: updateDraftMutation
   // =========================================================================
   const updateDraftMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (customFollowUp) =>
       rmApi.updateApplication(
         createdApplicationId ?? applicationId,
-        buildPayload(true),
+        buildPayload(true, customFollowUp),
       ),
     onSuccess: async (response) => {
       const result = unwrapResponse(response);
@@ -1148,22 +3678,31 @@ if (name === "gstNumber") {
 
       if (targetId) {
         try {
-          await rmApi.saveCoApplicantsBulk(targetId, buildCoApplicantsPayload());
+          await rmApi.saveCoApplicantsBulk(
+            targetId,
+            buildCoApplicantsPayload(),
+          );
           await saveContactPersonsForApplication(targetId);
+          await saveFamilyMembersForApplication(targetId);
         } catch (err) {
-          console.error("Co-applicant/contact person synchronization failed during update:", err);
+          console.error(
+            "Co-applicant/contact person/family member synchronization failed during update:",
+            err,
+          );
         }
       }
       // --- END FIXED INTEGRATION ---
 
       const idToInvalidate = createdApplicationId ?? applicationId;
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["application", idToInvalidate] }),
+        queryClient.invalidateQueries({
+          queryKey: ["application", idToInvalidate],
+        }),
         queryClient.invalidateQueries({ queryKey: ["rm-applications"] }),
         queryClient.invalidateQueries({ queryKey: ["rm-dashboard"] }),
       ]);
       setMessageType("success");
-      setMessage("Draft modified successfully.");
+      setMessage("Draft and next follow-up updated successfully.");
     },
     onError: (error) => {
       setMessageType("error");
@@ -1180,36 +3719,55 @@ if (name === "gstNumber") {
     onSuccess: async () => {
       const idToInvalidate = createdApplicationId ?? applicationId;
 
-      // Save co-applicants + contact persons on final submit as well
+      // Save co-applicants + contact persons + family members on final submit as well
       try {
         if (idToInvalidate) {
-          await rmApi.saveCoApplicantsBulk(idToInvalidate, buildCoApplicantsPayload());
+          await rmApi.saveCoApplicantsBulk(
+            idToInvalidate,
+            buildCoApplicantsPayload(),
+          );
           await saveContactPersonsForApplication(idToInvalidate);
+          await saveFamilyMembersForApplication(idToInvalidate);
         }
       } catch (err) {
-        console.error("Co-applicant/contact person sync failed during submitDraft:", err);
+        console.error(
+          "Co-applicant/contact person/family member sync failed during submitDraft:",
+          err,
+        );
       }
 
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["rm-applications"] }),
         queryClient.invalidateQueries({ queryKey: ["rm-dashboard"] }),
-        queryClient.invalidateQueries({ queryKey: ["rm-workflow", idToInvalidate] }),
+        queryClient.invalidateQueries({
+          queryKey: ["rm-workflow", idToInvalidate],
+        }),
       ]);
       setMessageType("success");
       setMessage("✓ Submitted successfully.");
     },
     onError: (error) => {
       setMessageType("error");
-      setMessage(error?.message || "Submission returned structured validation exceptions.");
+      setMessage(
+        error?.message ||
+          "Submission returned structured validation exceptions.",
+      );
     },
   });
 
   const handleInputChange = (event) => {
     const { name, value } = event.target;
-    const nextValue = name === "panNumber" ? value.toUpperCase() : value;
+    let nextValue = value;
 
     if (name === "panNumber") {
+      nextValue = value.toUpperCase();
       setPanVerified(false);
+    } else if (name === "aadhaarNumber") {
+      nextValue = value.replace(/\D/g, "").slice(0, 4);
+    } else if (name === "gstNumber") {
+      nextValue = value.toUpperCase();
+    } else if (name === "residencePincode") {
+      nextValue = value.replace(/\D/g, "").slice(0, 6);
     }
 
     setFormData((previous) => ({ ...previous, [name]: nextValue }));
@@ -1240,239 +3798,6 @@ if (name === "gstNumber") {
     return "";
   };
 
-  const panOcrMutation = useMutation({
-    mutationFn: async () => {
-      if (!panFile) {
-        throw new Error("Please upload PAN image or PDF.");
-      }
-
-      const payload = new FormData();
-      payload.append("imageUrl", panFile);
-      const clientRefId = createdApplicationId ?? applicationId ?? `PAN-${Date.now()}`;
-      payload.append("clientRefId", String(clientRefId));
-
-      return rmApi.panOcr(payload);
-    },
-    onSuccess: (response) => {
-      const result = unwrapResponse(response);
-      const data = result?.data ?? result;
-
-      const extracted = data ?? {};
-      const extractedPan = readPanOcrValue(extracted, [
-        "panNumber",
-        "pan",
-        "pan_number",
-        "idNumber",
-        "documentNumber",
-      ]);
-
-      const extractedName = readPanOcrValue(extracted, [
-        "name",
-        "fullName",
-        "customerName",
-        "applicantName",
-        "nameOnPan",
-        "fatherName",
-      ]);
-
-      const nextPan = String(extractedPan || "").trim().toUpperCase();
-      const nextName = String(extractedName || "").trim();
-
-      if (!nextPan && !nextName) {
-        setPanOcrData(extracted);
-        setPanOcrError("PAN OCR completed, but no PAN number or name was found.");
-        setMessageType("error");
-        setMessage("PAN OCR completed, but no PAN number or name was found.");
-        return;
-      }
-
-      setFormData((previous) => ({
-        ...previous,
-        panNumber: nextPan || previous.panNumber,
-        customerName: nextName || previous.customerName,
-      }));
-      setPanVerified(false);
-      setPanOcrData(extracted);
-      setPanOcrError("");
-      setMessageType("success");
-      setMessage("PAN details extracted successfully. Please verify PAN.");
-    },
-    onError: (error) => {
-      const message =
-        error?.response?.data?.message ||
-        error?.message ||
-        "Unable to extract details from PAN document.";
-
-      setPanOcrError(Array.isArray(message) ? message.join(", ") : message);
-      setMessageType("error");
-      setMessage(Array.isArray(message) ? message.join(", ") : message);
-    },
-  });
-
-  const verifyPanMutation = useMutation({
-    mutationFn: () =>
-      rmApi.verifyPan({
-        panNumber: formData.panNumber.trim().toUpperCase(),
-        name: formData.customerName.trim().toUpperCase(),
-        applicationId: Number(createdApplicationId ?? applicationId),
-      }),
-    onSuccess: async (response) => {
-      const result = unwrapResponse(response);
-
-      setPanVerified(true);
-      setMessageType("success");
-      setMessage(result?.message || "PAN verified successfully.");
-    },
-    onError: (error) => {
-      setPanVerified(false);
-      setMessageType("error");
-      setMessage(error?.message || "Unable to verify PAN.");
-    },
-  });
-const verifyGstMutation = useMutation({
-  mutationFn: () =>
-rmApi.verifyGst({
-  gstNumber: formData.gstNumber.trim().toUpperCase(),
-  applicationId: Number(createdApplicationId ?? applicationId),
-}),
-
-  onSuccess: async (response) => {
-    const result = unwrapResponse(response);
-
-    setGstVerified(true);
-    setMessageType("success");
-    setMessage(result?.message || "GST verified successfully.");
-
-    await Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: ["customer-profile", createdApplicationId ?? applicationId],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: ["application", createdApplicationId ?? applicationId],
-      }),
-    ]);
-  },
-
-  onError: (error) => {
-    setGstVerified(false);
-    setMessageType("error");
-    setMessage(
-      error?.response?.data?.message ||
-        error?.message ||
-        "Unable to verify GST.",
-    );
-  },
-});
-
-
-  const handleVerifyPan = () => {
-    const panNumber = formData.panNumber.trim().toUpperCase();
-    const customerName = formData.customerName.trim();
-
-    setMessage("");
-
-    if (!customerName) {
-      setMessageType("error");
-      setMessage("Enter Customer / Entity Name before PAN verification.");
-      return;
-    }
-
-    if (!panNumber) {
-      setMessageType("error");
-      setMessage("Enter PAN number before verification.");
-      return;
-    }
-
-    if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panNumber)) {
-      setMessageType("error");
-      setMessage("Enter a valid PAN number.");
-      return;
-    }
-
-    if (!(createdApplicationId ?? applicationId)) {
-      setMessageType("error");
-      setMessage("Save the lead before PAN verification so verification can be stored.");
-      return;
-    }
-
-    verifyPanMutation.mutate();
-  };
-
-const handleVerifyGst = () => {
-  const gstNumber = formData.gstNumber.trim().toUpperCase();
-
-  setMessage("");
-
-  if (!gstNumber) {
-    setMessageType("error");
-    setMessage("Enter GST number before verification.");
-    return;
-  }
-
-  if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstNumber)) {
-    setMessageType("error");
-    setMessage("Enter a valid GST number.");
-    return;
-  }
-
-  if (!(createdApplicationId ?? applicationId)) {
-    setMessageType("error");
-    setMessage("Save the lead before GST verification so verification can be stored.");
-    return;
-  }
-
-  verifyGstMutation.mutate();
-};
-
-
-const handleInitAadhaar = async () => {
-  const targetApplicationId = createdApplicationId ?? applicationId;
-
-  if (!targetApplicationId) {
-    setMessageType("error");
-    setMessage("Save the lead before sending Aadhaar KYC link.");
-    return;
-  }
-
-  try {
-    setAadhaarLinkSending(true);
-    setMessage("");
-
-    const response = await rmApi.initAadhaarKyc({
-      applicationId: Number(targetApplicationId),
-    });
-
-    const result = unwrapResponse(response);
-    const payload = result?.data ?? result;
-    const kycUrl = payload?.kycUrl || payload?.data?.kycUrl;
-
-    setMessageType("success");
-    setMessage(result?.message || "Aadhaar KYC link generated successfully.");
-
-    if (kycUrl) {
-      window.open(kycUrl, "_blank", "noopener,noreferrer");
-    }
-
-    await Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: ["customer-profile", targetApplicationId],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: ["application", targetApplicationId],
-      }),
-    ]);
-  } catch (error) {
-    setMessageType("error");
-    setMessage(
-      error?.response?.data?.message ||
-        error?.message ||
-        "Unable to send Aadhaar KYC link.",
-    );
-  } finally {
-    setAadhaarLinkSending(false);
-  }
-};
-
   const handleCategoryChange = (event) => {
     const selectedCategory = event.target.value;
     setFormData((previous) => ({
@@ -1486,30 +3811,44 @@ const handleInitAadhaar = async () => {
     if (event) event.preventDefault();
     setMessage("");
 
+    if (!isWorkStarted) {
+      setMessageType("error");
+      setMessage(
+        "You must start work / punch in before creating or updating leads.",
+      );
+      setShowStartModal(true);
+      return;
+    }
+
+    if (!formData.customerName.trim()) {
+      setMessageType("error");
+      setMessage("Please enter Customer / Entity Name before saving draft.");
+      return;
+    }
+
+    if (!formData.mobileNumber.trim()) {
+      setMessageType("error");
+      setMessage("Please enter Customer Mobile Number before saving draft.");
+      return;
+    }
+
+    setFollowUpModalOpen(true);
+  };
+
+  const handleConfirmFollowUpAndSave = (scheduledData) => {
+    setFollowUpData(scheduledData);
+    setFollowUpModalOpen(false);
+
     if (createdApplicationId) {
-      updateDraftMutation.mutate();
+      updateDraftMutation.mutate(scheduledData);
       return;
     }
 
     if (!applicationId) {
-      saveNewDraftMutation.mutate();
+      saveNewDraftMutation.mutate(scheduledData);
     } else {
-      updateDraftMutation.mutate();
+      updateDraftMutation.mutate(scheduledData);
     }
-  };
-
-  const handleVerifyOtpSubmit = () => {
-    setOtpError("");
-    if (!consentAccepted) {
-      setOtpError("Please read and accept the consent before continuing.");
-      return;
-    }
-    const joined = otpCode.join("");
-    if (!/^\d{6}$/.test(joined)) {
-      setOtpError("Enter a valid 6-digit OTP configuration.");
-      return;
-    }
-    verifyOtpAndCreateMutation.mutate();
   };
 
   const handleSubmitForReview = () => {
@@ -1518,482 +3857,147 @@ const handleInitAadhaar = async () => {
 
     if (!idToSubmit) {
       setMessageType("error");
-      setMessage("Please execute a 'Save Draft' sequence before invoking workflow evaluations.");
+      setMessage(
+        "Please execute a 'Save Draft' sequence before invoking workflow evaluations.",
+      );
       return;
     }
     if (!validateFullSubmission()) return;
     submitDraftMutation.mutate();
   };
 
-  //email
-  const sendEmailOtpMutation = useMutation({
-    mutationFn: (payload) =>
-      rmApi.sendEmailOtp(payload),
-
-    onSuccess: (response) => {
-      const result = unwrapResponse(response);
-      const data = result?.data ?? result;
-
-      const sessionId = data?.sessionId;
-
-      if (!sessionId) {
-        setMessageType("error");
-        setMessage(
-          "OTP session ID was not returned by the server.",
-        );
-        return;
-      }
-
-      const email = String(
-        formData.emailId || "",
-      ).trim();
-
-      const [emailName, emailDomain] =
-        email.split("@");
-
-      const maskedEmail =
-        emailName && emailDomain
-          ? `${emailName.slice(0, 2)}${"*".repeat(
-            Math.max(emailName.length - 2, 3),
-          )}@${emailDomain}`
-          : email;
-
-      setEmailOtpSessionId(sessionId);
-      setEmailOtpSent(true);
-      setEmailOtpVerified(false);
-      setEmailOtpCode(Array(6).fill(""));
-      setEmailOtpError("");
-
-      setEmailOtpModal({
-        open: true,
-        sentEmailMasked: maskedEmail,
-        resendAfterSeconds: 30,
-        expiresInSeconds:
-          data?.expiresInSeconds ?? 300,
-      });
-
-      setMessageType("success");
-      setMessage(
-        result?.message ||
-        "OTP sent successfully to email.",
-      );
-
-      window.setTimeout(() => {
-        emailOtpInputRefs.current[0]?.focus();
-      }, 100);
-    },
-
-    onError: (error) => {
-      const message =
-        error?.response?.data?.message ||
-        error?.message ||
-        "Unable to send email OTP.";
-
-      setMessageType("error");
-      setMessage(
-        Array.isArray(message)
-          ? message.join(", ")
-          : message,
-      );
-    },
-  });
-
-  const verifyEmailOtpMutation = useMutation({
-    mutationFn: (payload) => rmApi.verifyEmailOtp(payload),
-
-    onSuccess: async (response) => {
-      const result = unwrapResponse(response);
-      const data = result?.data ?? result;
-
-      const idToInvalidate =
-        data?.applicationId ??
-        createdApplicationId ??
-        applicationId;
-
-      setEmailOtpVerified(true);
-      setEmailOtpSent(false);
-      setEmailOtpError("");
-      setEmailOtpCode(Array(6).fill(""));
-
-      setEmailOtpModal((previous) => ({
-        ...previous,
-        open: false,
-      }));
-
-      if (data?.applicationNumber) {
-        setApplicationNumber(data.applicationNumber);
-      }
-
-      await invalidateVerificationQueries(idToInvalidate);
-
-      setMessageType("success");
-      setMessage(
-        result?.message ||
-        "Email verified successfully.",
-      );
-    },
-
-    onError: (error) => {
-      const message =
-        error?.response?.data?.message ||
-        error?.message ||
-        "Email OTP verification failed.";
-
-      setEmailOtpError(
-        Array.isArray(message)
-          ? message.join(", ")
-          : message,
-      );
-    },
-  });
-
-  const handleVerifyEmailOtp = () => {
-    const email = String(
-      formData.emailId || "",
-    )
-      .trim()
-      .toLowerCase();
-
-    const otp = emailOtpCode.join("");
-
-    setEmailOtpError("");
-
-    if (!emailOtpSessionId) {
-      setEmailOtpError(
-        "OTP session not found. Please resend OTP.",
-      );
-      return;
-    }
-
-    if (!/^\d{6}$/.test(otp)) {
-      setEmailOtpError(
-        "Please enter a valid 6-digit OTP.",
-      );
-      return;
-    }
-
-    const currentApplicationId =
-      createdApplicationId ?? applicationId;
-
-    verifyEmailOtpMutation.mutate({
-      email,
-      otp,
-      sessionId: emailOtpSessionId,
-      applicationId: currentApplicationId
-        ? Number(currentApplicationId)
-        : undefined,
-    });
-  };
-
-
-
-
-  const handleEmailChange = (event) => {
-    const { name, value } = event.target;
-
-    setFormData((previous) => ({
-      ...previous,
-      [name]: value,
-    }));
-
-    setEmailOtpCode(Array(6).fill(""));
-    setEmailOtpSent(false);
-    setEmailOtpVerified(false);
-    setEmailOtpSessionId(null);
-    setEmailOtpError("");
-
-    setEmailOtpModal({
-      open: false,
-      sentEmailMasked: "",
-      resendAfterSeconds: 0,
-      expiresInSeconds: 0,
-    });
-  };
-
-  const handleSendEmailOtp = () => {
-    const email = String(
-      formData.emailId || "",
-    )
-      .trim()
-      .toLowerCase();
-
-    if (!email) {
-      setMessageType("error");
-      setMessage("Please enter email ID.");
-      return;
-    }
-
-    if (
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-    ) {
-      setMessageType("error");
-      setMessage(
-        "Please enter a valid email ID.",
-      );
-      return;
-    }
-
-    const currentApplicationId =
-      createdApplicationId ?? applicationId;
-
-    sendEmailOtpMutation.mutate({
-      email,
-      applicationId: currentApplicationId
-        ? Number(currentApplicationId)
-        : undefined,
-    });
-  };
-
-
-
-
-
   const isPending =
     saveNewDraftMutation.isPending ||
     updateDraftMutation.isPending ||
     submitDraftMutation.isPending ||
-    panOcrMutation.isPending ||
-    verifyPanMutation.isPending ||
-    verifyGstMutation.isPending;
-      aadhaarLinkSending;
+    uploadPanDocumentMutation.isPending ||
+    uploadAadhaarDocumentMutation.isPending ||
+    uploadCustomerPhotoMutation.isPending;
 
   return (
-    <div className="min-h-screen bg-slate-50/50 text-slate-800 antialiased p-4 md:p-8 space-y-6 max-w-7xl mx-auto">
-
-      {/* Top Action Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200 pb-5">
-        <div>
-          <h2 className="text-xl md:text-2xl font-bold tracking-tight text-slate-900">
-            {applicationId ? "Modify Lead Workspace" : "New Loan Application"}
-          </h2>
-          <p className="text-xs text-slate-500 mt-1">
-            Fill in information parameters to initiate property loan underwriting creation rules.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            disabled={isPending}
-            onClick={handleSaveDraft}
-            className="rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2.5 text-xs font-bold text-slate-700 shadow-xs transition-all active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {saveNewDraftMutation.isPending || updateDraftMutation.isPending ? "Saving..." : "Save Draft"}
-          </button>
-
-          <button
-            type="button"
-            disabled={isPending || !applicationId}
-            onClick={handleSubmitForReview}
-            className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2.5 text-xs font-bold text-white shadow-xs transition-all active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
-          >
-            {submitDraftMutation.isPending ? "Submitting..." : "Submit for Underwriting"}
-          </button>
-        </div>
-      </div>
-
-      {/* Workflow Timeline Status Tracker */}
-      {applicationId && (
-        <div className="rounded-xl border border-slate-200/80 bg-white p-6 shadow-xs">
-          <div className="mb-6 flex items-center justify-between">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Application Workflow Journey
-            </h3>
-            <span className="inline-flex items-center rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700 ring-1 ring-inset ring-blue-700/10">
-              Live Stage
-            </span>
-          </div>
-
-          <div className="overflow-x-auto pb-2">
-            <div className="flex min-w-[800px] items-center justify-between">
-              {leadJourney.map((item, index) => {
-                const firstPendingIndex = leadJourney.findIndex((step) => !step.completed);
-                const isCurrent = !item.completed && index === firstPendingIndex;
-
-                return (
-                  <div key={item.key || item.label} className="relative flex flex-1 flex-col items-center text-center">
-                    {index !== leadJourney.length - 1 && (
-                      <div
-                        className={`absolute left-[50%] top-4 h-[2px] w-full -translate-y-1/2 ${leadJourney[index + 1]?.completed ? "bg-emerald-500" : "bg-slate-100"
-                          }`}
-                      />
-                    )}
-
-                    <div
-                      className={`relative z-10 flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold transition-all duration-300 ${item.completed
-                        ? "bg-emerald-500 text-white ring-4 ring-emerald-50"
-                        : isCurrent
-                          ? "bg-blue-600 text-white ring-4 ring-blue-50"
-                          : "bg-white text-slate-300 ring-2 ring-slate-100"
-                        }`}
-                    >
-                      {item.completed ? (
-                        <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                        </svg>
-                      ) : isCurrent ? (
-                        "●"
-                      ) : (
-                        index + 1
-                      )}
-                    </div>
-
-                    <p className={`mt-2 px-2 text-xs font-medium ${item.completed || isCurrent ? "text-slate-800 font-semibold" : "text-slate-400"}`}>
-                      {item.label}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Redesigned Clean OTP Verification Modal */}
-      {otpModal.open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="h-[calc(100vh-130px)] min-h-[520px] w-full bg-white rounded-2xl border border-slate-200/90 flex flex-col overflow-hidden shadow-xs antialiased">
+      {coApplicantOtpModal.open && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
           <div
-            className="absolute inset-0 bg-slate-900/40 backdrop-blur-xs"
-            onClick={() => setOtpModal((p) => ({ ...p, open: false }))}
+            className="absolute inset-0 bg-slate-900/50 backdrop-blur-sm"
+            onClick={() =>
+              !coApplicantOtpModal.verifying &&
+              setCoApplicantOtpModal((previous) => ({
+                ...previous,
+                open: false,
+              }))
+            }
             aria-hidden="true"
           />
-
-          <div className="relative w-full max-w-md rounded-xl bg-white shadow-xl overflow-hidden border border-slate-200">
-            <div className="border-b border-slate-100 p-6">
-              <h3 className="text-lg font-bold text-slate-900">Verify Mobile Number</h3>
-              <p className="text-slate-500 text-xs mt-1">
-                An OTP has been sent to your registered device ending in <span className="font-semibold text-slate-700">{otpModal.sentMobileMasked || formData.mobileNumber.slice(-4)}</span>.
-              </p>
-            </div>
-
-            <div className="p-6 space-y-5">
-              <div className="flex gap-2 justify-between">
-                {Array.from({ length: 6 }).map((_, idx) => (
-                  <input
-                    key={idx}
-                    ref={(el) => {
-                      otpInputRefs.current[idx] = el;
-                    }}
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    maxLength={1}
-                    value={otpCode[idx]}
-                    onChange={(e) => {
-                      const raw = e.target.value.replace(/\D/g, "");
-                      if (raw.length === 0) {
-                        setOtpCode((prev) => {
-                          const next = [...prev];
-                          next[idx] = "";
-                          return next;
-                        });
-                        return;
-                      }
-
-                      const digits = raw.slice(-1);
-                      setOtpCode((prev) => {
-                        const next = [...prev];
-                        next[idx] = digits;
-                        return next;
-                      });
-
-                      const nextIndex = Math.min(idx + 1, 5);
-                      otpInputRefs.current[nextIndex]?.focus();
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Backspace" && !otpCode[idx]) {
-                        const prevIndex = Math.max(idx - 1, 0);
-                        otpInputRefs.current[prevIndex]?.focus();
-                      }
-                    }}
-                    onPaste={(e) => {
-                      const pasted = (e.clipboardData.getData("text") || "").replace(/\D/g, "");
-                      if (!pasted) return;
-                      e.preventDefault();
-                      const code = pasted.slice(0, 6).padEnd(6, " ").split("").slice(0, 6).map((c) => (c === " " ? "" : c));
-                      setOtpCode(code);
-                      otpInputRefs.current[5]?.focus();
-                    }}
-                    className="w-12 h-12 rounded-lg border border-slate-300 bg-slate-50 text-center text-lg font-bold text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-100"
-                    aria-label={`Digit ${idx + 1}`}
-                  />
-                ))}
-              </div>
-
-              {otpError && (
-                <div className="text-xs font-semibold text-rose-600 bg-rose-50 p-3 rounded-lg border border-rose-100">
-                  {otpError}
+          <div className="relative w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="border-b border-slate-100 px-6 py-5">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">
+                    Verify Co-Applicant{" "}
+                    {coApplicantOtpModal.channel === "mobile"
+                      ? "Mobile"
+                      : "Email"}
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Enter the OTP sent to {coApplicantOtpModal.destination}.
+                  </p>
                 </div>
-              )}
-
-              <div className="flex items-center justify-between text-xs border-b border-slate-100 pb-4">
-                <span className="text-slate-500">
-                  {timer.resendAfterSeconds > 0 ? `Resend in ${timer.resendAfterSeconds}s` : "Didn't get the code?"}
-                </span>
-
                 <button
                   type="button"
-                  disabled={otpVerified || timer.resendAfterSeconds > 0}
-                  onClick={() => {
-                    if (otpVerified) return;
-                    setOtpError("");
-                    sendOtpMutation.mutate();
-                  }}
-                  className="font-bold text-blue-600 hover:text-blue-700 disabled:opacity-40 disabled:cursor-not-allowed"
+                  disabled={coApplicantOtpModal.verifying}
+                  onClick={() =>
+                    setCoApplicantOtpModal((previous) => ({
+                      ...previous,
+                      open: false,
+                    }))
+                  }
+                  className="text-xl text-slate-400 hover:text-slate-700 disabled:opacity-40"
                 >
-                  {otpVerified ? "Verified" : "Resend OTP"}
+                  ×
                 </button>
               </div>
-
-              {/* Consent Block Integrated Fluidly inside the form container */}
-              <div className="rounded-lg bg-slate-50 p-4 border border-slate-200/60">
-                <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-1.5">
-                  Customer Consent Note
-                </h4>
-                <div className="text-xs text-slate-600 leading-relaxed mb-3">
+            </div>
+            <div className="space-y-5 p-6">
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                  6-digit OTP
+                </label>
+                <input
+                  autoFocus
+                  value={coApplicantOtpModal.otp}
+                  inputMode="numeric"
+                  maxLength={6}
+                  onChange={(event) =>
+                    setCoApplicantOtpModal((previous) => ({
+                      ...previous,
+                      otp: event.target.value.replace(/\D/g, "").slice(0, 6),
+                      error: "",
+                    }))
+                  }
+                  placeholder="Enter OTP"
+                  className="w-full rounded-lg border border-slate-300 px-4 py-3 text-center text-xl font-bold tracking-[0.35em] outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
+                />
+              </div>
+              <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4">
+                <p className="text-xs font-bold uppercase tracking-wide text-slate-800">
+                  Co-Applicant Consent
+                </p>
+                <p className="mt-2 text-xs leading-relaxed text-slate-600">
                   {CONSENT_TEXT}
-                </div>
-                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                </p>
+                <label className="mt-3 flex cursor-pointer items-start gap-2.5 text-xs font-semibold text-slate-700">
                   <input
                     type="checkbox"
-                    checked={consentAccepted}
-                    onChange={(e) => setConsentAccepted(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    checked={coApplicantOtpModal.consentAccepted}
+                    onChange={(event) =>
+                      setCoApplicantOtpModal((previous) => ({
+                        ...previous,
+                        consentAccepted: event.target.checked,
+                        error: "",
+                      }))
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
                   />
-                  <span className="text-xs text-slate-700 font-medium">
-                    I have read and agree to proceed with mobile verification.
-                  </span>
+                  I have read and accept this consent for verification.
                 </label>
               </div>
-
-              <div className="flex gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setOtpModal((p) => ({ ...p, open: false }))}
-                  className="flex-1 rounded-lg border border-slate-300 bg-white py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-all"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={verifyOtpAndCreateMutation.isPending || !consentAccepted}
-                  onClick={handleVerifyOtpSubmit}
-                  className="flex-1 rounded-lg bg-slate-900 hover:bg-slate-800 py-2.5 text-sm font-semibold text-white shadow-xs transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {verifyOtpAndCreateMutation.isPending ? "Verifying..." : "Verify & Authorize"}
-                </button>
-              </div>
+              {coApplicantOtpModal.error && (
+                <div className="rounded-lg border border-rose-100 bg-rose-50 p-3 text-xs font-semibold text-rose-700">
+                  {coApplicantOtpModal.error}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={handleVerifyCoApplicantOtpModal}
+                disabled={
+                  coApplicantOtpModal.verifying ||
+                  !coApplicantOtpModal.consentAccepted ||
+                  coApplicantOtpModal.otp.length !== 6
+                }
+                className="w-full rounded-lg bg-blue-600 px-4 py-3 text-sm font-bold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {coApplicantOtpModal.verifying
+                  ? "Verifying OTP..."
+                  : "Verify OTP & Save Consent"}
+              </button>
             </div>
           </div>
         </div>
       )}
 
       {/* Secondary Server Errors Alert Popup Container */}
-      {otpPopup.open && !otpModal.open && (
+      {otpPopup.open /* && !otpModal.open */ && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-slate-900/30 backdrop-blur-xs" onClick={() => setOtpPopup((p) => ({ ...p, open: false }))} />
+          <div
+            className="absolute inset-0 bg-slate-900/30 backdrop-blur-xs"
+            onClick={() => setOtpPopup((p) => ({ ...p, open: false }))}
+          />
           <div className="relative w-full max-w-md rounded-xl bg-white shadow-xl border border-slate-200 p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">{otpPopup.title}</h3>
+              <h3 className="text-base font-bold text-slate-900">
+                {otpPopup.title}
+              </h3>
               <button
                 type="button"
                 onClick={() => setOtpPopup((p) => ({ ...p, open: false }))}
@@ -2002,7 +4006,9 @@ const handleInitAadhaar = async () => {
                 ✕
               </button>
             </div>
-            <div className={`rounded-lg border p-4 text-sm ${otpPopup.severity === "success" ? "border-emerald-100 bg-emerald-50 text-emerald-800" : "border-rose-100 bg-rose-50 text-rose-800"}`}>
+            <div
+              className={`rounded-lg border p-4 text-sm ${otpPopup.severity === "success" ? "border-emerald-100 bg-emerald-50 text-emerald-800" : "border-rose-100 bg-rose-50 text-rose-800"}`}
+            >
               {otpPopup.body}
             </div>
             <div className="flex justify-end">
@@ -2018,904 +4024,363 @@ const handleInitAadhaar = async () => {
         </div>
       )}
 
-      {emailOtpModal.open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div
-            className="absolute inset-0 bg-slate-900/40 backdrop-blur-xs"
-            onClick={() =>
-              setEmailOtpModal((previous) => ({
-                ...previous,
-                open: false,
-              }))
-            }
-            aria-hidden="true"
-          />
+      {/* Follow-up Scheduling Modal on Save Draft */}
+      <ScheduleFollowUpModal
+        isOpen={followUpModalOpen}
+        onClose={() => setFollowUpModalOpen(false)}
+        onConfirm={handleConfirmFollowUpAndSave}
+        customerName={formData.customerName}
+        initialDate={followUpData.nextFollowUpDate}
+        initialTime={followUpData.followUpTime}
+        initialNotes={followUpData.followUpNotes}
+        isSaving={
+          saveNewDraftMutation.isPending || updateDraftMutation.isPending
+        }
+      />
 
-          <div className="relative w-full max-w-md overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
-            <div className="border-b border-slate-100 p-6">
-              <h3 className="text-lg font-bold text-slate-900">
-                Verify Email Address
-              </h3>
-
-              <p className="mt-1 text-xs font-semibold text-slate-500">
-                An OTP has been sent to{" "}
-                <span className="font-bold text-slate-700">
-                  {emailOtpModal.sentEmailMasked}
-                </span>
-              </p>
-            </div>
-
-            <div className="space-y-5 p-6">
-              <div className="flex justify-between gap-2">
-                {Array.from({ length: 6 }).map(
-                  (_, index) => (
-                    <input
-                      key={index}
-                      ref={(element) => {
-                        emailOtpInputRefs.current[index] =
-                          element;
-                      }}
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={1}
-                      value={emailOtpCode[index]}
-                      onChange={(event) => {
-                        const rawValue =
-                          event.target.value.replace(
-                            /\D/g,
-                            "",
-                          );
-
-                        if (!rawValue) {
-                          setEmailOtpCode(
-                            (previous) => {
-                              const updated = [
-                                ...previous,
-                              ];
-
-                              updated[index] = "";
-
-                              return updated;
-                            },
-                          );
-
-                          return;
-                        }
-
-                        const digit =
-                          rawValue.slice(-1);
-
-                        setEmailOtpCode(
-                          (previous) => {
-                            const updated = [
-                              ...previous,
-                            ];
-
-                            updated[index] = digit;
-
-                            return updated;
-                          },
-                        );
-
-                        if (index < 5) {
-                          emailOtpInputRefs.current[
-                            index + 1
-                          ]?.focus();
-                        }
-                      }}
-                      onKeyDown={(event) => {
-                        if (
-                          event.key === "Backspace" &&
-                          !emailOtpCode[index] &&
-                          index > 0
-                        ) {
-                          emailOtpInputRefs.current[
-                            index - 1
-                          ]?.focus();
-                        }
-                      }}
-                      onPaste={(event) => {
-                        const pastedValue =
-                          event.clipboardData
-                            .getData("text")
-                            .replace(/\D/g, "")
-                            .slice(0, 6);
-
-                        if (!pastedValue) {
-                          return;
-                        }
-
-                        event.preventDefault();
-
-                        const updatedCode =
-                          Array(6).fill("");
-
-                        pastedValue
-                          .split("")
-                          .forEach(
-                            (digit, digitIndex) => {
-                              updatedCode[digitIndex] =
-                                digit;
-                            },
-                          );
-
-                        setEmailOtpCode(updatedCode);
-
-                        const focusIndex = Math.min(
-                          pastedValue.length,
-                          5,
-                        );
-
-                        emailOtpInputRefs.current[
-                          focusIndex
-                        ]?.focus();
-                      }}
-                      className="h-12 w-12 rounded-lg border border-slate-300 bg-slate-50 text-center text-lg font-bold text-slate-900 outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-100"
-                      aria-label={`Email OTP digit ${index + 1
-                        }`}
-                    />
-                  ),
-                )}
-              </div>
-
-              {emailOtpError && (
-                <div className="rounded-lg border border-rose-100 bg-rose-50 p-3 text-xs font-semibold text-rose-600">
-                  {emailOtpError}
-                </div>
-              )}
-
-              <div className="flex items-center justify-between border-b border-slate-100 pb-4 text-xs">
-                <span className="text-slate-500">
-                  {emailOtpModal.resendAfterSeconds >
-                    0
-                    ? `Resend in ${emailOtpModal.resendAfterSeconds}s`
-                    : "Didn't receive the OTP?"}
-                </span>
-
-                <button
-                  type="button"
-                  disabled={
-                    emailOtpModal.resendAfterSeconds >
-                    0 ||
-                    sendEmailOtpMutation.isPending
-                  }
-                  onClick={() => {
-                    setEmailOtpError("");
-                    handleSendEmailOtp();
-                  }}
-                  className="font-bold text-blue-600 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {sendEmailOtpMutation.isPending
-                    ? "Sending..."
-                    : "Resend OTP"}
-                </button>
-              </div>
-
-              {/* No consent section for email OTP */}
-
-              <div className="flex gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setEmailOtpModal(
-                      (previous) => ({
-                        ...previous,
-                        open: false,
-                      }),
-                    )
-                  }
-                  className="flex-1 rounded-lg border border-slate-300 bg-white py-2.5 text-sm font-semibold text-slate-700 transition-all hover:bg-slate-50"
-                >
-                  Cancel
-                </button>
-
-                <button
-                  type="button"
-                  disabled={
-                    verifyEmailOtpMutation.isPending ||
-                    emailOtpCode.join("").length !==
-                    6
-                  }
-                  onClick={handleVerifyEmailOtp}
-                  className="flex-1 rounded-lg bg-slate-900 py-2.5 text-sm font-semibold text-white shadow-xs transition-all hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {verifyEmailOtpMutation.isPending
-                    ? "Verifying..."
-                    : "Verify Email"}
-                </button>
-              </div>
-            </div>
+      {/* Modern Lead Workspace Full-Page Layout */}
+      <div className="w-full bg-white flex flex-col flex-1 min-h-0 overflow-hidden shadow-2xs">
+        {/* Fixed Page Header */}
+        <div className="shrink-0 flex items-center justify-between px-4 sm:px-6 lg:px-8 py-3.5 border-b border-slate-200 bg-white">
+          <div>
+            <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+              {applicationId ? "Modify Lead Workspace" : "Create Lead"}
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+              Add a new lead with complete details
+            </p>
           </div>
         </div>
-      )}
 
-      {/* Global Toast Alert Messages */}
-      {message && (
-        <div className={`rounded-lg border p-4 text-xs font-semibold shadow-xs ${messageType === "success" ? "border-emerald-100 bg-emerald-50 text-emerald-700" : "border-rose-100 bg-rose-50 text-rose-700"
-          }`}>
-          {message}
-        </div>
-      )}
+        {/* Global Notifications & Attendance Banner */}
+        <div className="shrink-0 px-4 sm:px-6 lg:px-8 pt-3 space-y-2 empty:hidden">
+          {!isWorkStarted && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-amber-900 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500 text-white font-black text-xs">
+                  ⚠️
+                </div>
+                <div>
+                  <h4 className="text-xs font-bold text-amber-950">
+                    Attendance Punch-In Required
+                  </h4>
+                  <p className="text-[11px] text-amber-800">
+                    Please punch in your attendance before creating or saving
+                    leads.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowStartModal(true)}
+                className="inline-flex items-center justify-center rounded-lg bg-amber-600 hover:bg-amber-700 px-3 py-1 text-xs font-bold text-white shadow-xs transition-all active:scale-95 shrink-0"
+              >
+                Start Work Now ➔
+              </button>
+            </div>
+          )}
 
-      {/* Main Core Form Inputs Viewport Layout matching image guidelines */}
-      <div className="space-y-6">
-
-<Section title="Primary Applicant Information">
-  {/* Row 1: Legal Name */}
-  <div className="col-span-full">
-    <Field
-      label="Customer / Entity Name *"
-      name="customerName"
-      value={formData.customerName}
-      onChange={handleInputChange}
-      required
-      className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-4 py-3 text-sm font-medium text-slate-900 shadow-2xs outline-none transition-all placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-50"
-    />
-  </div>
-
-  {/* Row 2: Contact Validations Grid */}
-  <div className="grid grid-cols-1 gap-5 md:grid-cols-2 col-span-full">
-    {/* Mobile Number Block */}
-    <div className="flex flex-col gap-1.5 rounded-2xl border border-slate-300 bg-white p-4 shadow-2xs">
-      <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
-        Mobile Number *
-      </label>
-      <div className="flex gap-2.5">
-        <input
-          name="mobileNumber"
-          value={formData.mobileNumber}
-          onChange={handleInputChange}
-          maxLength={10}
-          inputMode="numeric"
-          required
-          disabled={otpVerified}
-          placeholder="Enter 10-digit number"
-          className={`flex-1 rounded-xl border border-slate-200 bg-slate-50/30 px-4 py-2.5 text-sm font-semibold text-slate-900 outline-none transition-all focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-50 ${
-            otpVerified ? "bg-slate-50 text-slate-400 cursor-not-allowed border-slate-200" : ""
-          }`}
-        />
-        <button
-          type="button"
-          onClick={handleSendOtp}
-          disabled={otpVerified || sendOtpMutation.isPending}
-          className={`rounded-xl px-5 text-xs font-extrabold uppercase tracking-wider transition-all border whitespace-nowrap shadow-2xs ${
-            otpVerified
-              ? "bg-emerald-50 border-emerald-200 text-emerald-600 cursor-not-allowed"
-              : "bg-slate-900 border-slate-900 text-white hover:bg-slate-800 active:scale-98"
-          }`}
-        >
-          {otpVerified ? "✓ Verified" : sendOtpMutation.isPending ? "Sending..." : "Send OTP"}
-        </button>
-      </div>
-
-      {otpVerified && (
-        <div className="mt-2.5 flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5 border border-slate-100">
-          <span className="text-xs font-semibold text-slate-400">Application ID</span>
-          <span className="text-xs font-bold tracking-wide text-slate-700">{applicationNumber || "—"}</span>
-        </div>
-      )}
-    </div>
-
-    {/* Email Block */}
-    <div className="flex flex-col gap-1.5 rounded-2xl border border-slate-300 bg-white p-4 shadow-2xs">
-      <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
-        Email Id *
-      </label>
-      <div className="flex gap-2.5">
-        <input
-          type="email"
-          name="emailId"
-          value={formData.emailId || ""}
-          onChange={handleEmailChange}
-          maxLength={255}
-          autoComplete="email"
-          placeholder="name@domain.com"
-          required
-          disabled={emailOtpVerified}
-          className={`flex-1 rounded-xl border border-slate-200 bg-slate-50/30 px-4 py-2.5 text-sm font-semibold text-slate-900 outline-none transition-all focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-50 ${
-            emailOtpVerified ? "cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400" : ""
-          }`}
-        />
-        <button
-          type="button"
-          onClick={handleSendEmailOtp}
-          disabled={emailOtpVerified || sendEmailOtpMutation.isPending}
-          className={`rounded-xl px-5 text-xs font-extrabold uppercase tracking-wider transition-all border whitespace-nowrap shadow-2xs ${
-            emailOtpVerified
-              ? "border-emerald-200 bg-emerald-50 text-emerald-600 cursor-not-allowed"
-              : "border-slate-900 bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50 active:scale-98"
-          }`}
-        >
-          {emailOtpVerified ? "✓ Verified" : sendEmailOtpMutation.isPending ? "Sending..." : emailOtpSent ? "Resend OTP" : "Send OTP"}
-        </button>
-      </div>
-
-      {emailOtpVerified && (
-        <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-emerald-50/50 px-3.5 py-2.5 border border-emerald-100/60 text-emerald-700">
-          <span className="text-xs font-bold">✓ Email address verified successfully</span>
-        </div>
-      )}
-    </div>
-  </div>
-
-  {/* Row 3: Identity Verification (PAN & Aadhaar + Compact Photo Block) */}
-  <div className="grid grid-cols-1 gap-5 md:grid-cols-2 col-span-full">
-    {/* Left Side Column: PAN Block */}
-    <div className="flex flex-col gap-3 rounded-2xl border border-slate-300 bg-white p-4 shadow-2xs">
-      <div>
-        <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
-          PAN Number *
-        </label>
-        <div className="flex gap-2.5 mt-1.5">
-          <input
-            name="panNumber"
-            value={formData.panNumber}
-            onChange={handleInputChange}
-            maxLength={10}
-            placeholder="ABCDE1234F"
-            disabled={panVerified}
-            className={`flex-1 rounded-xl border border-slate-200 bg-slate-50/30 px-4 py-2.5 text-sm uppercase font-bold tracking-wider text-slate-900 outline-none transition-all focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-50 ${
-              panVerified ? "cursor-not-allowed border-emerald-200 bg-emerald-50 text-emerald-600" : ""
-            }`}
-          />
-          {formData.panNumber.trim() && (
-            <button
-              type="button"
-              onClick={handleVerifyPan}
-              disabled={panVerified || verifyPanMutation.isPending}
-              className={`rounded-xl px-5 text-xs font-extrabold uppercase tracking-wider border transition-all shadow-2xs ${
-                panVerified
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-600 cursor-not-allowed"
-                  : "border-slate-900 bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50 active:scale-98"
+          {message && (
+            <div
+              className={`rounded-xl border p-3 text-xs font-semibold shadow-xs ${
+                messageType === "success"
+                  ? "border-emerald-100 bg-emerald-50 text-emerald-700"
+                  : "border-rose-100 bg-rose-50 text-rose-700"
               }`}
             >
-              {panVerified ? "Verified" : verifyPanMutation.isPending ? "Verifying..." : "Verify"}
-            </button>
+              {message}
+            </div>
           )}
         </div>
-      </div>
 
-      {/* PAN Scan / Extraction Area */}
-      <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 p-3">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <label className="flex-1 cursor-pointer rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-500 shadow-3xs hover:bg-slate-50 transition-colors">
-            <input
-              type="file"
-              className="hidden"
-              accept=".jpg,.jpeg,.png,.pdf"
-              disabled={panOcrMutation.isPending}
-              onChange={(event) => {
-                const file = event.target.files?.[0] || null;
-                setPanFile(file);
-                setPanOcrData(null);
-                setPanOcrError("");
-                if (file) setPanVerified(false);
-              }}
-            />
-            <span className="block truncate max-w-[200px]">
-              {panFile ? panFile.name : "Attach card image or PDF"}
-            </span>
-          </label>
-          <button
-            type="button"
-            disabled={!panFile || panOcrMutation.isPending}
-            onClick={() => {
-              setMessage("");
-              setPanOcrError("");
-              panOcrMutation.mutate();
-            }}
-            className="rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-bold text-white shadow-2xs hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 transition-all active:scale-98"
-          >
-            {panOcrMutation.isPending ? "Extracting..." : "Auto-Fill"}
-          </button>
-        </div>
-        {panOcrError && <p className="mt-2 text-[11px] font-semibold text-rose-500">{panOcrError}</p>}
-        {panOcrData && !panOcrError && <p className="mt-2 text-[11px] font-medium text-emerald-600">Scan successful. Review mapped data.</p>}
-      </div>
+        {/* Multi-Step Workspace Grid: Left Stepper Navigation + Right Form Content */}
+        <div className="flex flex-col md:flex-row flex-1 min-h-0 overflow-hidden">
+          {/* Left Vertical Stepper Navigation */}
+          <CreateLeadStepper
+            currentStep={currentStep}
+            setCurrentStep={setCurrentStep}
+          />
 
-      {panVerified && (
-        <div className="flex items-center justify-between rounded-xl bg-emerald-50/50 px-3.5 py-2 border border-emerald-100/60 text-emerald-700">
-          <span className="text-xs font-semibold">Document matches registered identity</span>
-          <span className="text-xs font-bold uppercase tracking-wider">Verified</span>
-        </div>
-      )}
-    </div>
+          {/* Right Column: Scrollable Step Form Content + Fixed Bottom Action Bar */}
+          <div className="flex-1 flex flex-col min-h-0 min-w-0 bg-white overflow-hidden">
+            {/* Scrollable Step Form Body */}
+            <div
+              id="create-lead-step-scroll-container"
+              className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-6"
+            >
+              {/* Step Section Header */}
+              <div className="pb-4 border-b border-slate-100">
+                <h3 className="text-lg sm:text-xl font-bold text-slate-900">
+                  {STEPS[currentStep - 1]?.headerTitle}
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                  {STEPS[currentStep - 1]?.headerDesc}
+                </p>
+              </div>
 
-    {/* Right Side Column: Aadhaar Box + Compact Photo Block */}
-    <div className="flex flex-col gap-4 self-start">
-      {/* Aadhaar KYC Link Dispatcher Box */}
-      <div className="rounded-2xl border border-blue-100 bg-gradient-to-br from-blue-50/60 via-white to-slate-50/50 p-3.5 shadow-2xs flex flex-row items-center justify-between gap-4 h-fit">
-        <div className="flex flex-col gap-1">
-          <span className="inline-flex self-start rounded-md bg-blue-600/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-blue-700">
-            DigiLocker KYC
-          </span>
-          <h4 className="text-sm font-bold text-slate-800">Aadhaar Verification Link</h4>
-        </div>
+              {/* STEP 1: BASIC INFORMATION & KYC */}
+              {currentStep === 1 && (
+                <Step1BasicInfo
+                  formData={formData}
+                  handleInputChange={handleInputChange}
+                  isApplicantPhotoUploaded={isApplicantPhotoUploaded}
+                  handleViewApplicantPhoto={handleViewApplicantPhoto}
+                  customerPhotoFile={customerPhotoFile}
+                  handleCustomerPhotoChange={handleCustomerPhotoChange}
+                  uploadCustomerPhotoMutation={uploadCustomerPhotoMutation}
+                />
+              )}
 
-        <div className="shrink-0 min-w-[160px]">
-          <button
-            type="button"
-            onClick={handleInitAadhaar}
-            disabled={aadhaarLinkSending || !(createdApplicationId ?? applicationId)}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-white shadow-md shadow-blue-500/10 transition-all hover:bg-blue-700 hover:shadow-lg focus:ring-4 focus:ring-blue-100 active:scale-98 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none"
-          >
-            {aadhaarLinkSending ? (
-              "Sending..."
-            ) : !(createdApplicationId ?? applicationId) ? (
-              "Save Draft First"
-            ) : (
-              <>
-                <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v7.5A2.25 2.25 0 005.25 18h13.5A2.25 2.25 0 0021 15.75v-4.5M13.5 6L21 3m0 0v7.5M21 3l-7.5 7.5" />
-                </svg>
-                Send Link
-              </>
-            )}
-          </button>
-        </div>
-      </div>
+              {/* STEP 2: EMPLOYMENT, FINANCIALS & RESIDENCE */}
+              {currentStep === 2 && (
+                <Step2AdditionalDetails
+                  formData={formData}
+                  handleInputChange={handleInputChange}
+                />
+              )}
 
-      {/* Compact Profile Photo Management Panel */}
-      <div className="rounded-2xl border border-slate-300 bg-white p-3.5 shadow-2xs flex flex-row items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 shadow-3xs">
-            <span className="text-[9px] font-black tracking-wider text-slate-400 uppercase">
-              IMG
-            </span>
-          </div>
-          <div className="flex flex-col gap-1">
-            <h4 className="text-xs font-bold text-slate-800">Biometric Photo</h4>
-            <div className="flex items-center gap-1.5">
-              {isApplicantPhotoUploaded ? (
-                <>
-                  <span className="inline-flex rounded-md bg-emerald-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-emerald-600 border border-emerald-100">
-                    Uploaded
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleViewApplicantPhoto}
-                    className="text-[10px] font-bold text-blue-600 hover:underline transition-all"
-                  >
-                    View Photo
-                  </button>
-                </>
-              ) : (
-                <span className="inline-flex rounded-md bg-amber-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-600 border border-amber-100">
-                  Pending
-                </span>
+              {/* STEP 3: CO-APPLICANTS, REFERENCES & FAMILY */}
+              {currentStep === 3 && (
+                <Step3CoApplicants
+                  coApplicants={coApplicants}
+                  handleAddCoApplicant={handleAddCoApplicant}
+                  handleCoApplicantChange={handleCoApplicantChange}
+                  handleCoApplicantMobileOtp={handleCoApplicantMobileOtp}
+                  handleCoApplicantEmailOtp={handleCoApplicantEmailOtp}
+                  handleCoApplicantPanVerify={handleCoApplicantPanVerify}
+                  updateCoApplicant={updateCoApplicant}
+                  handleCoApplicantPanOcr={handleCoApplicantPanOcr}
+                  handleCoApplicantIdentityLink={handleCoApplicantIdentityLink}
+                  handleRemoveCoApplicant={handleRemoveCoApplicant}
+                  contactPersons={contactPersons}
+                  handleAddContactPerson={handleAddContactPerson}
+                  handleContactPersonChange={handleContactPersonChange}
+                  handleRemoveContactPerson={handleRemoveContactPerson}
+                  familyMembers={familyMembers}
+                  handleAddFamilyMember={handleAddFamilyMember}
+                  handleFamilyMemberChange={handleFamilyMemberChange}
+                  handleRemoveFamilyMember={handleRemoveFamilyMember}
+                />
+              )}
+
+              {/* STEP 4: COLLATERAL PROPERTY DETAILS */}
+              {currentStep === 4 && (
+                <Step4CollateralDetails
+                  formData={formData}
+                  setFormData={setFormData}
+                  handleInputChange={handleInputChange}
+                  handleCategoryChange={handleCategoryChange}
+                  propertyTypeOptions={propertyTypeOptions}
+                />
+              )}
+
+              {/* STEP 5: ATTACHMENTS & DOCUMENTS */}
+              {currentStep === 5 && (
+                <Step5Attachments
+                  isApplicantPanUploaded={isApplicantPanUploaded}
+                  handleViewApplicantPan={handleViewApplicantPan}
+                  panFile={panFile}
+                  handlePanFileChange={handlePanFileChange}
+                  uploadPanDocumentMutation={uploadPanDocumentMutation}
+                  isApplicantAadhaarUploaded={isApplicantAadhaarUploaded}
+                  handleViewApplicantAadhaar={handleViewApplicantAadhaar}
+                  aadhaarFile={aadhaarFile}
+                  handleAadhaarFileChange={handleAadhaarFileChange}
+                  uploadAadhaarDocumentMutation={uploadAadhaarDocumentMutation}
+                  isApplicantAddressProofUploaded={
+                    isApplicantAddressProofUploaded
+                  }
+                  handleViewApplicantAddressProof={
+                    handleViewApplicantAddressProof
+                  }
+                  addressProofFile={addressProofFile}
+                  handleAddressProofFileChange={handleAddressProofFileChange}
+                  uploadAddressProofDocumentMutation={
+                    uploadAddressProofDocumentMutation
+                  }
+                  isApplicantUdyamUploaded={isApplicantUdyamUploaded}
+                  handleViewApplicantUdyam={handleViewApplicantUdyam}
+                  udyamFile={udyamFile}
+                  handleUdyamFileChange={handleUdyamFileChange}
+                  uploadUdyamDocumentMutation={uploadUdyamDocumentMutation}
+                  isApplicantBusinessLicenseUploaded={
+                    isApplicantBusinessLicenseUploaded
+                  }
+                  handleViewApplicantBusinessLicense={
+                    handleViewApplicantBusinessLicense
+                  }
+                  businessLicenseFile={businessLicenseFile}
+                  handleBusinessLicenseFileChange={
+                    handleBusinessLicenseFileChange
+                  }
+                  uploadBusinessLicenseDocumentMutation={
+                    uploadBusinessLicenseDocumentMutation
+                  }
+                  isApplicantBankStatementUploaded={
+                    isApplicantBankStatementUploaded
+                  }
+                  handleViewApplicantBankStatement={
+                    handleViewApplicantBankStatement
+                  }
+                  bankStatementFile={bankStatementFile}
+                  handleBankStatementFileChange={handleBankStatementFileChange}
+                  uploadBankStatementDocumentMutation={
+                    uploadBankStatementDocumentMutation
+                  }
+                  isApplicantIncomeProofUploaded={
+                    isApplicantIncomeProofUploaded
+                  }
+                  handleViewApplicantIncomeProof={
+                    handleViewApplicantIncomeProof
+                  }
+                  incomeProofFile={incomeProofFile}
+                  handleIncomeProofFileChange={handleIncomeProofFileChange}
+                  uploadIncomeProofDocumentMutation={
+                    uploadIncomeProofDocumentMutation
+                  }
+                  isApplicantBusinessProofUploaded={
+                    isApplicantBusinessProofUploaded
+                  }
+                  handleViewApplicantBusinessProof={
+                    handleViewApplicantBusinessProof
+                  }
+                  businessProofFile={businessProofFile}
+                  handleBusinessProofFileChange={handleBusinessProofFileChange}
+                  uploadBusinessProofDocumentMutation={
+                    uploadBusinessProofDocumentMutation
+                  }
+                  isApplicantSaleDeedUploaded={isApplicantSaleDeedUploaded}
+                  handleViewApplicantSaleDeed={handleViewApplicantSaleDeed}
+                  saleDeedFile={saleDeedFile}
+                  handleSaleDeedFileChange={handleSaleDeedFileChange}
+                  uploadSaleDeedDocumentMutation={
+                    uploadSaleDeedDocumentMutation
+                  }
+                  isApplicantPropertyTaxReceiptUploaded={
+                    isApplicantPropertyTaxReceiptUploaded
+                  }
+                  handleViewApplicantPropertyTaxReceipt={
+                    handleViewApplicantPropertyTaxReceipt
+                  }
+                  propertyTaxReceiptFile={propertyTaxReceiptFile}
+                  handlePropertyTaxReceiptFileChange={
+                    handlePropertyTaxReceiptFileChange
+                  }
+                  uploadPropertyTaxReceiptDocumentMutation={
+                    uploadPropertyTaxReceiptDocumentMutation
+                  }
+                  isApplicantKhataCertificateUploaded={
+                    isApplicantKhataCertificateUploaded
+                  }
+                  handleViewApplicantKhataCertificate={
+                    handleViewApplicantKhataCertificate
+                  }
+                  khataCertificateFile={khataCertificateFile}
+                  handleKhataCertificateFileChange={
+                    handleKhataCertificateFileChange
+                  }
+                  uploadKhataCertificateDocumentMutation={
+                    uploadKhataCertificateDocumentMutation
+                  }
+                  isApplicantSurveySketchUploaded={
+                    isApplicantSurveySketchUploaded
+                  }
+                  handleViewApplicantSurveySketch={
+                    handleViewApplicantSurveySketch
+                  }
+                  surveySketchFile={surveySketchFile}
+                  handleSurveySketchFileChange={handleSurveySketchFileChange}
+                  uploadSurveySketchDocumentMutation={
+                    uploadSurveySketchDocumentMutation
+                  }
+                  isApplicantEcCertificateUploaded={
+                    isApplicantEcCertificateUploaded
+                  }
+                  handleViewApplicantEcCertificate={
+                    handleViewApplicantEcCertificate
+                  }
+                  ecCertificateFile={ecCertificateFile}
+                  handleEcCertificateFileChange={handleEcCertificateFileChange}
+                  uploadEcCertificateDocumentMutation={
+                    uploadEcCertificateDocumentMutation
+                  }
+                  isApplicantApprovalPlanUploaded={
+                    isApplicantApprovalPlanUploaded
+                  }
+                  handleViewApplicantApprovalPlan={
+                    handleViewApplicantApprovalPlan
+                  }
+                  approvalPlanFile={approvalPlanFile}
+                  handleApprovalPlanFileChange={handleApprovalPlanFileChange}
+                  uploadApprovalPlanDocumentMutation={
+                    uploadApprovalPlanDocumentMutation
+                  }
+                />
+              )}
+
+              {/* STEP 6: REVIEW & FINAL SUBMISSION */}
+              {currentStep === 6 && (
+                <Step6ReviewSubmit
+                  formData={formData}
+                  setCurrentStep={setCurrentStep}
+                  coApplicants={coApplicants}
+                  contactPersons={contactPersons}
+                  familyMembers={familyMembers}
+                  isApplicantPanUploaded={isApplicantPanUploaded}
+                  isApplicantAadhaarUploaded={isApplicantAadhaarUploaded}
+                  isApplicantPhotoUploaded={isApplicantPhotoUploaded}
+                  isApplicantSaleDeedUploaded={isApplicantSaleDeedUploaded}
+                  isApplicantPropertyTaxReceiptUploaded={
+                    isApplicantPropertyTaxReceiptUploaded
+                  }
+                  isApplicantKhataCertificateUploaded={
+                    isApplicantKhataCertificateUploaded
+                  }
+                  isApplicantApprovalPlanUploaded={
+                    isApplicantApprovalPlanUploaded
+                  }
+                  isApplicantSurveySketchUploaded={
+                    isApplicantSurveySketchUploaded
+                  }
+                  isApplicantEcCertificateUploaded={
+                    isApplicantEcCertificateUploaded
+                  }
+                  isApplicantAddressProofUploaded={
+                    isApplicantAddressProofUploaded
+                  }
+                  isApplicantBankStatementUploaded={
+                    isApplicantBankStatementUploaded
+                  }
+                  isApplicantIncomeProofUploaded={
+                    isApplicantIncomeProofUploaded
+                  }
+                  isApplicantBusinessProofUploaded={
+                    isApplicantBusinessProofUploaded
+                  }
+                  isApplicantUdyamUploaded={isApplicantUdyamUploaded}
+                  isApplicantBusinessLicenseUploaded={
+                    isApplicantBusinessLicenseUploaded
+                  }
+                />
               )}
             </div>
-          </div>
-        </div>
 
-        <div className="flex items-center gap-2 min-w-[210px]">
-          <label className="flex-1 inline-flex cursor-pointer items-center justify-center rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 shadow-3xs hover:bg-slate-50 transition-colors whitespace-nowrap">
-            {customerPhotoFile ? "Change" : "Choose File"}
-            <input
-              type="file"
-              className="hidden"
-              accept=".jpg,.jpeg,.png"
-              onChange={handleCustomerPhotoChange}
+            {/* Fixed Bottom Action Footer Bar */}
+            <CreateLeadFooter
+              currentStep={currentStep}
+              setCurrentStep={setCurrentStep}
+              navigate={navigate}
+              handleSaveDraft={handleSaveDraft}
+              handleSubmitForReview={handleSubmitForReview}
+              isPending={isPending}
+              isWorkStarted={isWorkStarted}
+              applicationId={applicationId}
+              saveNewDraftMutation={saveNewDraftMutation}
+              updateDraftMutation={updateDraftMutation}
+              submitDraftMutation={submitDraftMutation}
             />
-          </label>
-
-          <button
-            type="button"
-            disabled={!customerPhotoFile || uploadCustomerPhotoMutation.isPending || !(createdApplicationId ?? applicationId)}
-            onClick={() => uploadCustomerPhotoMutation.mutate()}
-            className="flex-1 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white shadow-2xs hover:bg-blue-700 transition-all active:scale-98 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 whitespace-nowrap"
-          >
-            {uploadCustomerPhotoMutation.isPending ? "Uploading..." : "Upload"}
-          </button>
-        </div>
-      </div>
-      
-      {customerPhotoFile && (
-        <div className="rounded-xl bg-blue-50/50 px-3 py-1.5 border border-blue-100 text-[11px] font-medium text-blue-700 truncate max-w-sm">
-          Staged: <span className="font-bold">{customerPhotoFile.name}</span>
-        </div>
-      )}
-    </div>
-  </div>
-
-  {/* Row 4: Professional & Corporate Details Grid */}
-  <div className="grid grid-cols-1 gap-5 md:grid-cols-3 col-span-full">
-    <Field label="Occupation / Constitution">
-      <select
-        name="occupation"
-        value={formData.occupation}
-        onChange={handleInputChange}
-        className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-4 py-3 text-sm font-medium text-slate-800 outline-none transition-all focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-50"
-      >
-        <option value="SELF_EMPLOYED">Self-employed</option>
-        <option value="SALARIED">Salaried Sector</option>
-        <option value="BUSINESS">Corporate Business</option>
-        <option value="PROFESSIONAL">Licensed Professional</option>
-      </select>
-    </Field>
-
-    <Field
-      label="Employer / Business Name"
-      name="businessName"
-      value={formData.businessName}
-      onChange={handleInputChange}
-      className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-4 py-3 text-sm font-medium text-slate-800 outline-none transition-all focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-50"
-    />
-
-    {/* GST Identification Block */}
-    <div className="flex flex-col gap-1.5">
-      <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
-        GST Number
-      </label>
-      <div className="flex gap-2.5">
-        <input
-          name="gstNumber"
-          value={formData.gstNumber}
-          onChange={handleInputChange}
-          maxLength={15}
-          placeholder="22AAAAA0000A1Z5"
-          disabled={gstVerified}
-          className={`flex-1 rounded-xl border border-slate-200 bg-slate-50/50 px-4 py-3 text-sm uppercase font-semibold tracking-wider text-slate-900 outline-none transition-all focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-50 ${
-            gstVerified ? "cursor-not-allowed border-emerald-200 bg-emerald-50 text-emerald-600" : ""
-          }`}
-        />
-
-        {formData.gstNumber.trim() && (
-          <button
-            type="button"
-            onClick={handleVerifyGst}
-            disabled={gstVerified || verifyGstMutation.isPending}
-            className={`rounded-xl px-4 text-xs font-extrabold uppercase tracking-wider border transition-all shadow-2xs ${
-              gstVerified
-                ? "border-emerald-200 bg-emerald-50 text-emerald-600 cursor-not-allowed"
-                : "border-slate-900 bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50 active:scale-98"
-            }`}
-          >
-            {gstVerified ? "Verified" : verifyGstMutation.isPending ? "Verifying..." : "Verify"}
-          </button>
-        )}
-      </div>
-
-      {gstVerified && (
-        <div className="mt-2 flex items-center justify-between rounded-xl bg-emerald-50/50 px-3.5 py-2 border border-emerald-100/60 text-emerald-700">
-          <span className="text-xs font-semibold">GSTIN validated successfully</span>
-          <span className="text-xs font-bold uppercase tracking-wider">Verified</span>
-        </div>
-      )}
-    </div>
-  </div>
-</Section>
-
-
-        {/* Co-Applicants Multi-Card Management Workspace */}
-        <div className="space-y-6">
-          <div className="flex items-center justify-between border-b border-slate-200 pb-3 mt-4">
-            <div>
-              <h4 className="text-sm font-bold uppercase tracking-wider text-slate-700">
-                Co-Applicant Details
-              </h4>
-              <p className="text-xs text-slate-500">
-                Add up to 3 joint/co-signing applicants to distribute collateral risk parameters.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleAddCoApplicant}
-              disabled={coApplicants.length >= 3}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition-all active:scale-[0.99] disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed"
-            >
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-              </svg>
-              Add Co-Applicant
-            </button>
           </div>
-
-          {coApplicants.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 p-8 text-center text-sm text-slate-500 font-medium">
-              No co-applicants added. Click the button above to add financial profile verification cards.
-            </div>
-          ) : (
-            coApplicants.map((coApp, index) => (
-              <div key={index} className="relative group">
-                <Section title={`Co-Applicant Details ${index + 1}`}>
-                  <Field
-                    label="Co-Applicant Name *"
-                    name="name"
-                    value={coApp.name}
-                    onChange={(e) => handleCoApplicantChange(index, e)}
-                    placeholder="Enter full legal name"
-                    required
-                  />
-
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-semibold text-slate-700">
-                      Mobile Number *
-                    </label>
-                    <input
-                      name="mobile"
-                      value={coApp.mobile}
-                      onChange={(e) => handleCoApplicantChange(index, e)}
-                      maxLength={10}
-                      inputMode="numeric"
-                      placeholder="Enter 10-digit mobile"
-                      required
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-xs outline-none transition-all focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
-                    />
-                  </div>
-
-                  <Field
-                    label="Email Id"
-                    type="email"
-                    name="email"
-                    value={coApp.email}
-                    onChange={(e) => handleCoApplicantChange(index, e)}
-                    placeholder="name@domain.com"
-                  />
-
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-semibold text-slate-700">
-                      PAN Number
-                    </label>
-                    <input
-                      name="panNumber"
-                      value={coApp.panNumber}
-                      onChange={(e) => handleCoApplicantChange(index, e)}
-                      maxLength={10}
-                      placeholder="ABCDE1234F"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm uppercase text-slate-900 shadow-xs outline-none transition-all focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
-                    />
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-semibold text-slate-700">
-                      Aadhaar / OVD Number
-                    </label>
-                    <input
-                      name="aadhaarNumber"
-                      value={coApp.aadhaarNumber}
-                      onChange={(e) => handleCoApplicantChange(index, e)}
-                      maxLength={12}
-                      inputMode="numeric"
-                      placeholder="0000 0000 0000"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-xs outline-none transition-all focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
-                    />
-                  </div>
-
-                  <Field label="Relationship Matrix *">
-                    <select
-                      name="relationship"
-                      value={coApp.relationship}
-                      onChange={(e) => handleCoApplicantChange(index, e)}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-xs outline-none transition-all focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
-                    >
-                      <option value="SPOUSE">Spouse</option>
-                      <option value="FATHER">Father</option>
-                      <option value="MOTHER">Mother</option>
-                      <option value="SON">Son</option>
-                      <option value="SIBLING">Sibling</option>
-                    </select>
-                  </Field>
-
-                  <Field label="Occupation Type">
-                    <select
-                      name="occupation"
-                      value={coApp.occupation}
-                      onChange={(e) => handleCoApplicantChange(index, e)}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-xs outline-none transition-all focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
-                    >
-                      <option value="SELF_EMPLOYED">Self-employed</option>
-                      <option value="SALARIED">Salaried Sector</option>
-                      <option value="BUSINESS">Corporate Business</option>
-                      <option value="PROFESSIONAL">Licensed Professional</option>
-                    </select>
-                  </Field>
-
-                  <Field
-                    label="Verified Monthly Income"
-                    name="monthlyIncome"
-                    type="number"
-                    min="0"
-                    value={coApp.monthlyIncome}
-                    onChange={(e) => handleCoApplicantChange(index, e)}
-                    placeholder="e.g. 50000"
-                  />
-
-                  {/* Action Row containing structural removal handlers */}
-                  <div className="flex items-end justify-end pt-1.5 sm:col-span-1 lg:col-span-2">
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveCoApplicant(index)}
-                      className="rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs px-4 py-2 transition-all flex items-center gap-1 shadow-2xs active:scale-[0.99]"
-                    >
-                      <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                      </svg>
-                      Remove CoApplicant: {index + 1}
-                    </button>
-                  </div>
-                </Section>
-              </div>
-            ))
-          )}
         </div>
-
-        {/* Contact Persons Multi-Card Management Workspace */}
-        <div className="space-y-6">
-          <div className="flex items-center justify-between border-b border-slate-200 pb-3 mt-4">
-            <div>
-              <h4 className="text-sm font-bold uppercase tracking-wider text-slate-700">
-                Reference / Contact Persons
-              </h4>
-              <p className="text-xs text-slate-500">
-                Add primary organizational or personal references associated with this account lead.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleAddContactPerson}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition-all active:scale-[0.99]"
-            >
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
-              </svg>
-              Add Contact Person
-            </button>
-          </div>
-
-          {contactPersons.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 p-8 text-center text-sm text-slate-500 font-medium">
-              No contact persons added. Click the button above to add verification reference lines.
-            </div>
-          ) : (
-            contactPersons.map((contact, index) => (
-              <div key={index} className="relative group">
-                <Section title={`Contact Person Reference ${index + 1}`}>
-                  <Field
-                    label="Full Name *"
-                    name="name"
-                    value={contact.name}
-                    onChange={(e) => handleContactPersonChange(index, e)}
-                    placeholder="Enter contact name"
-                    required
-                  />
-
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-semibold text-slate-700">
-                      Mobile Number *
-                    </label>
-                    <input
-                      name="mobile"
-                      value={contact.mobile}
-                      onChange={(e) => handleContactPersonChange(index, e)}
-                      maxLength={10}
-                      inputMode="numeric"
-                      placeholder="Enter 10-digit mobile"
-                      required
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-xs outline-none transition-all focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
-                    />
-                  </div>
-
-                  <Field
-                    label="Email Id"
-                    type="email"
-                    name="email"
-                    value={contact.email}
-                    onChange={(e) => handleContactPersonChange(index, e)}
-                    placeholder="contact@domain.com"
-                  />
-
-                  <Field
-                    label="Designation / Role"
-                    name="designation"
-                    value={contact.designation}
-                    onChange={(e) => handleContactPersonChange(index, e)}
-                    placeholder="e.g. Manager, Director, Partner"
-                  />
-
-                  <Field label="Relationship Matrix *">
-                    <select
-                      name="relationship"
-                      value={contact.relationship}
-                      onChange={(e) => handleContactPersonChange(index, e)}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-xs outline-none transition-all focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
-                    >
-                      <option value="BUSINESS_ASSOCIATE">Business Associate</option>
-                      <option value="EMPLOYEE">Employee</option>
-                      <option value="COLLEAGUE">Colleague</option>
-                      <option value="FRIEND">Friend</option>
-                      <option value="RELATIVE">Relative</option>
-                    </select>
-                  </Field>
-
-                  {/* Action Row containing layout removal button */}
-                  <div className="flex items-end justify-end pt-1.5 sm:col-span-1 lg:col-span-1">
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveContactPerson(index)}
-                      className="rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs px-4 py-2 transition-all flex items-center gap-1 shadow-2xs active:scale-[0.99]"
-                    >
-                      <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                      </svg>
-                      Remove Reference
-                    </button>
-                  </div>
-                </Section>
-              </div>
-            ))
-          )}
-        </div>
-        <Section title="Collateral Property Information">
-          <Field label="Property Category">
-            <select
-              name="propertyCategory"
-              value={formData.propertyCategory}
-              onChange={handleCategoryChange}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-xs outline-none transition-all focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
-            >
-              {PROPERTY_CATEGORY.map((category) => (
-                <option key={category} value={category}>{category}</option>
-              ))}
-            </select>
-          </Field>
-
-          <Field label="Property Type *">
-            <select
-              name="propertyType"
-              value={formData.propertyType}
-              onChange={handleInputChange}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-xs outline-none transition-all focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
-            >
-              {propertyTypeOptions.map((type) => (
-                <option key={type} value={type}>{type}</option>
-              ))}
-            </select>
-          </Field>
-
-          <Field
-            label="Approximate Property Value *"
-            name="propertyValue"
-            type="number"
-            min="0"
-            value={formData.propertyValue}
-            onChange={handleInputChange}
-          />
-
-          <Field
-            label="Property Address *"
-            name="propertyAddress"
-            value={formData.propertyAddress}
-            onChange={handleInputChange}
-          />
-
-          <Field
-            label="City"
-            name="city"
-            value={formData.city}
-            onChange={handleInputChange}
-          />
-
-          <Field
-            label="State"
-            name="state"
-            value={formData.state}
-            onChange={handleInputChange}
-          />
-
-          <Field
-            label="PIN Code"
-            name="pinCode"
-            value={formData.pinCode}
-            onChange={handleInputChange}
-            maxLength={6}
-            inputMode="numeric"
-          />
-        </Section>
-
-
-
       </div>
     </div>
   );
