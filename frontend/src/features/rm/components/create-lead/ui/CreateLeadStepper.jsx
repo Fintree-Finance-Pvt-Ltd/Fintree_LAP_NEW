@@ -3,8 +3,8 @@ import { getStepIcon } from "./CreateLeadUI.jsx";
 
 export default function CreateLeadStepper({ currentStep, setCurrentStep }) {
   return (
-    <div className="w-full md:w-64 lg:w-72 bg-slate-50/80 border-b md:border-b-0 md:border-r border-slate-200 p-4 sm:p-5 flex md:flex-col justify-start shrink-0 overflow-y-auto">
-      <div className="flex md:flex-col gap-1.5 md:gap-0 w-full relative">
+    <div className="w-full md:w-64 lg:w-72 bg-slate-50/80 border-b md:border-b-0 md:border-r border-slate-200 p-3 sm:p-5 flex md:flex-col justify-start shrink-0 overflow-x-auto md:overflow-y-auto">
+      <div className="flex md:flex-col gap-2 md:gap-0 min-w-max md:min-w-0 w-full relative">
         {STEPS.map((step, idx) => {
           const isActive = currentStep === step.id;
           const isCompleted = currentStep > step.id;
@@ -27,7 +27,7 @@ export default function CreateLeadStepper({ currentStep, setCurrentStep }) {
                     .getElementById("create-lead-step-scroll-container")
                     ?.scrollTo({ top: 0, behavior: "smooth" });
                 }}
-                className={`w-full flex items-center md:items-start gap-3.5 p-2.5 md:p-3 rounded-xl transition-all text-left mb-1 cursor-pointer ${
+                className={`w-full flex items-center md:items-start gap-2.5 sm:gap-3.5 px-3 py-2 md:p-3 rounded-xl transition-all text-left mb-1 cursor-pointer ${
                   isActive
                     ? "bg-blue-50/90 md:bg-white md:shadow-xs border border-blue-200/90 md:border-slate-200/90 ring-1 ring-blue-500/10"
                     : "hover:bg-slate-100/70"
@@ -60,9 +60,9 @@ export default function CreateLeadStepper({ currentStep, setCurrentStep }) {
                     getStepIcon(step.id, "h-4 w-4")
                   )}
                 </div>
-                <div className="hidden sm:block min-w-0">
+                <div className="min-w-0">
                   <div
-                    className={`text-xs sm:text-sm font-bold truncate ${
+                    className={`text-[11px] sm:text-sm font-bold whitespace-nowrap md:whitespace-normal md:truncate ${
                       isActive
                         ? "text-blue-600"
                         : isCompleted
@@ -72,7 +72,7 @@ export default function CreateLeadStepper({ currentStep, setCurrentStep }) {
                   >
                     {step.title}
                   </div>
-                  <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                  <div className="hidden md:block text-[11px] text-slate-400 truncate mt-0.5">
                     {step.subtitle}
                   </div>
                 </div>

@@ -3,9 +3,13 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { PERMISSIONS } from '../../common/constants/permissions.constant';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Permissions } from '../../common/decorators/permissions.decorator';
+import { RequirePunchIn } from '../../common/decorators/require-punch-in.decorator';
 
+import { Roles } from '../../common/decorators/roles.decorator';
+import { RoleCode } from '../../common/enums/role.enum';
 import type { Actor } from './applications.service';
 import { ApplicationsService } from './applications.service';
+import { ReassignLeadsDto } from './dto/reassign-leads.dto';
 import { LapPaymentsService } from './lap-payments.service';
 import { Public } from 'src/common/decorators/public.decorator';
 @Controller('applications')
@@ -14,45 +18,73 @@ export class ApplicationsController {
     private readonly lapPaymentsService: LapPaymentsService,) { }
 
   @Get()
-  findAll(@Query() query: any) { return this.service.findAll(query); }
+  findAll(@Query() query: any, @CurrentUser() user: Actor) {
+    return this.service.findAll(query, user);
+  }
 
   @Get('search')
-  search(@Query('q') q = '') { return this.service.search(q); }
+  search(@Query('q') q = '', @CurrentUser() user: Actor) {
+    return this.service.search(q, user);
+  }
 
   @Get('paginated')
-  paginated(@Query() query: any) { return this.service.findAll(query); }
+  paginated(@Query() query: any, @CurrentUser() user: Actor) {
+    return this.service.findAll(query, user);
+  }
 
   @Post()
+  @RequirePunchIn()
   create(@Body() dto: any, @CurrentUser() user: Actor) { return this.service.create(dto, user); }
 
   // 1. ENDPOINT: POST /applications/draft
   // Used to initialize a brand new lead in the database table with partial data
   @Post('draft')
+  @RequirePunchIn()
   draft(@Body() dto: any, @CurrentUser() user: Actor) {
     return this.service.draft(dto, user);
   }
 
   @Post('submit')
+  @RequirePunchIn()
   submit(@Body() dto: any, @CurrentUser() user: Actor) { return this.service.submit(dto, user); }
 
   // 2. ENDPOINT: POST /applications/submit-draft
   // Used to trigger final validation processing for workflow transitions
   @Post('submit-draft')
+  @RequirePunchIn()
   submitDraft(@Body() dto: any, @CurrentUser() user: Actor) {
     return this.service.submitDraft(dto.applicationId, dto, user);
   }
 
   @Get('mis-report')
-  getMisReport( @Query() query: any, ) { return this.service.getMisReport(query);
+  getMisReport(@Query() query: any, @CurrentUser() user: Actor) {
+    return this.service.getMisReport(query, user);
+  }
+
+  @Post('reassign-leads')
+  @Roles(
+    RoleCode.ADMIN,
+    RoleCode.STATE_HEAD,
+    RoleCode.CLUSTER_MANAGER,
+    RoleCode.BM,
+  )
+  reassignLeads(
+    @Body() dto: ReassignLeadsDto,
+    @CurrentUser() user: Actor,
+  ) {
+    return this.service.reassignLeads(dto, user);
   }
 
   @Get(':applicationId')
-  findOne(@Param('applicationId', ParseIntPipe) id: number) { return this.service.findOne(id); }
+  findOne(@Param('applicationId', ParseIntPipe) id: number, @CurrentUser() user: Actor) {
+    return this.service.findOne(id, user);
+  }
 
 
   // 3. ENDPOINT: PATCH /applications/:applicationId
   // FIXED: Changed DTO definition type to accept partial fields from the profile schema layout
   @Patch(':applicationId')
+  @RequirePunchIn()
   @Permissions(PERMISSIONS.APPLICATION_UPDATE)
   update(
     @Param('applicationId', ParseIntPipe) id: number,
@@ -63,15 +95,23 @@ export class ApplicationsController {
     return this.service.update(id, dto, user);
   }
 
-  @Put(':applicationId') @Permissions(PERMISSIONS.APPLICATION_UPDATE)
+  @Put(':applicationId')
+  @RequirePunchIn()
+  @Permissions(PERMISSIONS.APPLICATION_UPDATE)
   replace(@Param('applicationId', ParseIntPipe) id: number, @Body() dto: any, @CurrentUser() user: Actor) {
     return this.service.update(id, dto, user);
   }
 
-  @Delete(':applicationId') @Permissions(PERMISSIONS.APPLICATION_UPDATE)
-  remove(@Param('applicationId', ParseIntPipe) id: number) { return this.service.remove(id); }
+  @Delete(':applicationId')
+  @RequirePunchIn()
+  @Permissions(PERMISSIONS.APPLICATION_UPDATE)
+  remove(@Param('applicationId', ParseIntPipe) id: number, @CurrentUser() user: Actor) {
+    return this.service.remove(id, user);
+  }
 
-  @Post(':applicationId/visits') @Permissions(PERMISSIONS.VISIT_CREATE)
+  @Post(':applicationId/visits')
+  @RequirePunchIn()
+  @Permissions(PERMISSIONS.VISIT_CREATE)
   addVisit(
     @Param('applicationId', ParseIntPipe) id: number,
     @Body() body: any,
@@ -81,27 +121,42 @@ export class ApplicationsController {
   }
 
   @Get(':applicationId/visits') @Permissions(PERMISSIONS.APPLICATION_READ)
-  listVisits(@Param('applicationId', ParseIntPipe) id: number) { return this.service.listVisits(id); }
+  listVisits(@Param('applicationId', ParseIntPipe) id: number, @CurrentUser() user: Actor) {
+    return this.service.listVisits(id, user);
+  }
 
-  @Post(':applicationId/documents') @UseInterceptors(FileInterceptor('file')) @Permissions(PERMISSIONS.DOCUMENT_UPLOAD)
+  @Post(':applicationId/documents')
+  @RequirePunchIn()
+  @UseInterceptors(FileInterceptor('file'))
+  @Permissions(PERMISSIONS.DOCUMENT_UPLOAD)
   addDocument(@Param('applicationId', ParseIntPipe) id: number, @Body('documentType') documentType: string, @UploadedFile() file: Express.Multer.File, @CurrentUser() user: Actor) { return this.service.addDocument(id, documentType, file, user); }
 
   @Get(':applicationId/documents') @Permissions(PERMISSIONS.APPLICATION_READ)
-  listDocuments(@Param('applicationId', ParseIntPipe) id: number) { return this.service.listDocuments(id); }
+  listDocuments(@Param('applicationId', ParseIntPipe) id: number, @CurrentUser() user: Actor) {
+    return this.service.listDocuments(id, user);
+  }
 
-  @Post(':applicationId/transitions') @Permissions(PERMISSIONS.APPLICATION_TRANSITION)
+  @Post(':applicationId/transitions')
+  @RequirePunchIn()
+  @Permissions(PERMISSIONS.APPLICATION_TRANSITION)
   transition(@Param('applicationId', ParseIntPipe) id: number, @Body() dto: any, @CurrentUser() user: Actor) { return this.service.transition(id, dto, user); }
 
   @Get(':applicationId/workflow-history')
-  workflowHistory(@Param('applicationId', ParseIntPipe) id: number) { return this.service.workflowHistory(id); }
+  workflowHistory(@Param('applicationId', ParseIntPipe) id: number, @CurrentUser() user: Actor) {
+    return this.service.workflowHistory(id, user);
+  }
 
   @Get(':applicationId/workflow')
-  workflowStatus(@Param('applicationId', ParseIntPipe) id: number) { return this.service.workflowStatus(id); }
+  workflowStatus(@Param('applicationId', ParseIntPipe) id: number, @CurrentUser() user: Actor) {
+    return this.service.workflowStatus(id, user);
+  }
 
   @Post(':applicationId/workflow')
+  @RequirePunchIn()
   recordWorkflowStep(@Param('applicationId', ParseIntPipe) id: number, @Body() dto: any, @CurrentUser() user: Actor) { return this.service.recordWorkflowStep(id, dto, user); }
 
   @Post(':id/submit-to-bm')
+  @RequirePunchIn()
   submitToBm(
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: Actor,

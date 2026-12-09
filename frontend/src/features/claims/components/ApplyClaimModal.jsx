@@ -213,6 +213,24 @@ export default function ApplyClaimModal({ isOpen, onClose, onSuccess }) {
       return;
     }
 
+    const todayStr = new Date().toISOString().split("T")[0];
+    if (formData.expenseDate > todayStr) {
+      toast.error("Expense date cannot be in the future.");
+      return;
+    }
+
+    const parsedAmount = parseFloat(formData.amount);
+    const parsedTax = formData.taxAmount ? parseFloat(formData.taxAmount) : 0;
+    if (parsedTax < 0 || parsedTax > parsedAmount) {
+      toast.error("Tax amount must be between 0 and total amount.");
+      return;
+    }
+
+    if (parsedAmount > 500 && !receiptFile) {
+      toast.error("Bill / receipt upload is mandatory for expenses above ₹500.");
+      return;
+    }
+
     setSubmitting(true);
     try {
       let receiptData = {};

@@ -60,7 +60,7 @@ export class LeavesController {
    */
   @Get('calendar-leaves')
   async getCalendarLeaves(
-    @CurrentUser() user: { id: number; email: string; roles: string[] },
+    @CurrentUser() user: { id: number; email?: string | null; roles: string[] },
     @Query('userId') queryUserId?: string,
     @Query('month') month?: string,
     @Query('startDate') startDate?: string,
@@ -70,9 +70,9 @@ export class LeavesController {
       queryUserId && !isNaN(parseInt(queryUserId, 10))
         ? parseInt(queryUserId, 10)
         : undefined;
-    const targetUserId = parsedUid !== undefined ? parsedUid : user.id;
     return this.leavesService.getApprovedLeavesForCalendar(
-      targetUserId,
+      user,
+      parsedUid,
       month,
       startDate,
       endDate,
@@ -81,58 +81,64 @@ export class LeavesController {
 
   @Get('stats')
   async getLeaveStats(
-    @CurrentUser() user: { id: number; email: string; roles: string[] },
+    @CurrentUser() user: { id: number; email?: string | null; roles: string[] },
     @Query('userId') queryUserId?: string,
     @Query('scope') scope?: string,
     @Query('month') month?: string,
   ) {
-    const isAdmin =
-      user.roles?.includes(RoleCode.ADMIN) ||
-      (user.email && user.email.toLowerCase().includes('admin'));
-
-    let targetUserId: number | undefined = user.id;
-    if (isAdmin) {
-      if (scope === 'all' || queryUserId === 'all') {
-        targetUserId = undefined;
-      } else if (queryUserId && !isNaN(parseInt(queryUserId, 10))) {
-        targetUserId = parseInt(queryUserId, 10);
-      }
-    }
-    return this.leavesService.getLeaveStats(targetUserId, month);
+    return this.leavesService.getLeaveStats(user, queryUserId, scope, month);
   }
 
   /**
-   * Admin: View all leave applications across the company
+   * Admin / Reporting Manager: View leave applications in scope
    */
   @Get('admin/all')
-  @Roles(RoleCode.ADMIN)
-  async getAllLeaves(@Query() query: QueryLeavesDto) {
-    return this.leavesService.getAllLeaves(query);
+  @Roles(
+    RoleCode.ADMIN,
+    RoleCode.STATE_HEAD,
+    RoleCode.CLUSTER_MANAGER,
+    RoleCode.BM,
+  )
+  async getAllLeaves(
+    @Query() query: QueryLeavesDto,
+    @CurrentUser() user: { id: number; roles: string[] },
+  ) {
+    return this.leavesService.getAllLeaves(query, user);
   }
 
   /**
-   * Admin: Approve leave request
+   * Admin / Reporting Manager: Approve leave request
    */
   @Post('admin/:id/approve')
-  @Roles(RoleCode.ADMIN)
+  @Roles(
+    RoleCode.ADMIN,
+    RoleCode.STATE_HEAD,
+    RoleCode.CLUSTER_MANAGER,
+    RoleCode.BM,
+  )
   async approveLeave(
-    @CurrentUser() user: { id: number; email: string; roles: string[] },
+    @CurrentUser() user: { id: number; email?: string | null; roles: string[] },
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: ApproveLeaveDto,
   ) {
-    return this.leavesService.approveLeave(id, user.id, dto);
+    return this.leavesService.approveLeave(id, user.id, dto, user);
   }
 
   /**
-   * Admin: Reject leave request
+   * Admin / Reporting Manager: Reject leave request
    */
   @Post('admin/:id/reject')
-  @Roles(RoleCode.ADMIN)
+  @Roles(
+    RoleCode.ADMIN,
+    RoleCode.STATE_HEAD,
+    RoleCode.CLUSTER_MANAGER,
+    RoleCode.BM,
+  )
   async rejectLeave(
-    @CurrentUser() user: { id: number; email: string; roles: string[] },
+    @CurrentUser() user: { id: number; email?: string | null; roles: string[] },
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: RejectLeaveDto,
   ) {
-    return this.leavesService.rejectLeave(id, user.id, dto);
+    return this.leavesService.rejectLeave(id, user.id, dto, user);
   }
 }

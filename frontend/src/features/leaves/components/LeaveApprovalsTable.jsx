@@ -32,7 +32,9 @@ export default function LeaveApprovalsTable({
 }) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("PENDING");
-  const [viewMode, setViewMode] = useState("table"); // "table" | "cards"
+  const [viewMode, setViewMode] = useState(() =>
+    typeof window !== "undefined" && window.innerWidth < 768 ? "cards" : "table",
+  ); // "table" | "cards"
   const [actionModal, setActionModal] = useState(null); // { type: 'APPROVE' | 'REJECT', leave: obj }
   const [remarks, setRemarks] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
@@ -44,11 +46,13 @@ export default function LeaveApprovalsTable({
       if (!search.trim()) return true;
       const query = search.toLowerCase();
       const empName = leave.user?.name?.toLowerCase() || "";
+      const empMobile = leave.user?.mobile?.toLowerCase() || "";
       const empEmail = leave.user?.email?.toLowerCase() || "";
       const reason = leave.reason?.toLowerCase() || "";
       const type = leave.leaveType?.toLowerCase() || "";
       return (
         empName.includes(query) ||
+        empMobile.includes(query) ||
         empEmail.includes(query) ||
         reason.includes(query) ||
         type.includes(query)
@@ -248,7 +252,7 @@ export default function LeaveApprovalsTable({
                               {leave.user?.name || `Employee #${leave.userId}`}
                             </div>
                             <div className="text-[10px] text-slate-400">
-                              {leave.user?.email || `ID: #${leave.userId}`}
+                              {leave.user?.mobile || leave.user?.email || `ID: #${leave.userId}`}
                             </div>
                           </div>
                         </div>
@@ -351,11 +355,18 @@ export default function LeaveApprovalsTable({
                             </button>
                           </div>
                         ) : (
-                          <span className="text-[11px] font-medium text-slate-400">
-                            {leave.approvedByUser?.name
-                              ? `By ${leave.approvedByUser.name.split(" ")[0]}`
-                              : "Processed"}
-                          </span>
+                          <div className="text-[11px] font-medium text-slate-500">
+                            <div>
+                              {leave.approvedByUser?.name
+                                ? `By ${leave.approvedByUser.name}`
+                                : "Processed"}
+                            </div>
+                            {leave.approvedAt && (
+                              <div className="text-[10px] text-slate-400">
+                                {new Date(leave.approvedAt).toLocaleDateString("en-IN")}
+                              </div>
+                            )}
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -391,7 +402,7 @@ export default function LeaveApprovalsTable({
                           {leave.user?.name || `Employee #${leave.userId}`}
                         </div>
                         <div className="text-[10px] text-slate-400">
-                          {leave.user?.email || `#${leave.userId}`}
+                          {leave.user?.mobile || leave.user?.email || `#${leave.userId}`}
                         </div>
                       </div>
                     </div>
@@ -436,6 +447,14 @@ export default function LeaveApprovalsTable({
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-0.5 text-[10px] font-semibold text-rose-700 border border-rose-200/80">
                           <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
                           Rejected
+                        </span>
+                      )}
+                      {!isPending && leave.approvedByUser?.name && (
+                        <span className="block mt-1 text-[10px] text-slate-400">
+                          By {leave.approvedByUser.name}
+                          {leave.approvedAt
+                            ? ` • ${new Date(leave.approvedAt).toLocaleDateString("en-IN")}`
+                            : ""}
                         </span>
                       )}
                     </div>

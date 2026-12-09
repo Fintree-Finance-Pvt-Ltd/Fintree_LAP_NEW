@@ -8,13 +8,22 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
+import { RoleCode } from '../../common/enums/role.enum';
+import { AuditLog } from '../audit/entities/audit-log.entity';
+import { HierarchyService } from '../hierarchy/hierarchy.service';
 import {
   ApplyLeaveDto,
   ApproveLeaveDto,
   QueryLeavesDto,
   RejectLeaveDto,
 } from './dto/leaves.dto';
-import { HalfDayType, LapLeave, LeaveStatus } from './entities/lap-leave.entity';
+import { HalfDayType, LapLeave, LeaveStatus, LeaveType } from './entities/lap-leave.entity';
+
+const ANNUAL_LEAVE_QUOTAS: Partial<Record<LeaveType, number>> = {
+  [LeaveType.CASUAL]: 12,
+  [LeaveType.SICK]: 10,
+  [LeaveType.EARNED]: 15,
+};
 
 @Injectable()
 export class LeavesService implements OnModuleInit {
@@ -23,8 +32,47 @@ export class LeavesService implements OnModuleInit {
   constructor(
     @InjectRepository(LapLeave)
     private readonly leaveRepo: Repository<LapLeave>,
+    @InjectRepository(AuditLog)
+    private readonly auditLogRepo: Repository<AuditLog>,
     private readonly dataSource: DataSource,
+    private readonly hierarchyService: HierarchyService,
   ) {}
+
+  private getTodayIstDate(): string {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+    }).format(new Date());
+  }
+
+  private async logAudit(
+    action: string,
+    leave: Partial<LapLeave>,
+    actorId: number,
+    extra: Record<string, any> = {},
+  ) {
+    try {
+      await this.auditLogRepo.save(
+        this.auditLogRepo.create({
+          action,
+          entityName: 'lap_leaves',
+          entityId: Number(leave.id),
+          createdBy: Number(actorId),
+          snapshot: {
+            leaveId: Number(leave.id),
+            userId: leave.userId ? Number(leave.userId) : null,
+            leaveType: leave.leaveType,
+            startDate: leave.startDate,
+            endDate: leave.endDate,
+            totalDays: leave.totalDays,
+            status: leave.status,
+            ...extra,
+          },
+        }),
+      );
+    } catch (err: any) {
+      this.logger.warn(`Failed to write leave audit log (${action}): ${err?.message}`);
+    }
+  }
 
   async onModuleInit() {
     try {
@@ -81,13 +129,52 @@ export class LeavesService implements OnModuleInit {
    * Apply for a new leave request (Employee / User)
    */
   async applyLeave(userId: number, dto: ApplyLeaveDto) {
-    if (dto.startDate > dto.endDate) {
+    const startDate = dto.startDate;
+    const endDate = dto.isHalfDay ? dto.startDate : dto.endDate;
+
+    if (startDate > endDate) {
       throw new BadRequestException('Start date cannot be after end date');
     }
 
-    const calculatedTotalDays = dto.isHalfDay
-      ? 0.5
-      : (dto.totalDays || this.calculateDays(dto.startDate, dto.endDate, Boolean(dto.isHalfDay)));
+    if (dto.isHalfDay && dto.endDate && dto.endDate !== dto.startDate) {
+      throw new BadRequestException(
+        'Half-day leave must be for a single date (startDate must equal endDate).',
+      );
+    }
+
+    // Always calculate leave days server-side to prevent client tampering.
+    const calculatedTotalDays = this.calculateDays(
+      startDate,
+      endDate,
+      Boolean(dto.isHalfDay),
+    );
+
+    const quotaLimit = ANNUAL_LEAVE_QUOTAS[dto.leaveType];
+    if (quotaLimit !== undefined) {
+      const year = startDate.slice(0, 4);
+      const existingYearLeaves = await this.leaveRepo
+        .createQueryBuilder('l')
+        .where('l.userId = :userId', { userId })
+        .andWhere('l.leaveType = :leaveType', { leaveType: dto.leaveType })
+        .andWhere('l.status IN (:...statuses)', {
+          statuses: [LeaveStatus.PENDING, LeaveStatus.APPROVED],
+        })
+        .andWhere('(l.startDate LIKE :year OR l.endDate LIKE :year)', {
+          year: `${year}%`,
+        })
+        .getMany();
+
+      const usedOrPendingDays = existingYearLeaves.reduce(
+        (sum, item) => sum + (Number(item.totalDays) || 0),
+        0,
+      );
+      if (usedOrPendingDays + calculatedTotalDays > quotaLimit) {
+        const remaining = Math.max(0, quotaLimit - usedOrPendingDays);
+        throw new BadRequestException(
+          `Insufficient ${dto.leaveType} leave balance for ${year}. Remaining: ${remaining} day(s), Requested: ${calculatedTotalDays} day(s).`,
+        );
+      }
+    }
 
     // Check for active overlapping leaves
     const overlapping = await this.leaveRepo
@@ -98,7 +185,7 @@ export class LeavesService implements OnModuleInit {
       })
       .andWhere(
         '((l.startDate <= :endDate AND l.endDate >= :startDate))',
-        { startDate: dto.startDate, endDate: dto.endDate },
+        { startDate, endDate },
       )
       .getOne();
 
@@ -111,8 +198,8 @@ export class LeavesService implements OnModuleInit {
     const leave = this.leaveRepo.create({
       userId,
       leaveType: dto.leaveType,
-      startDate: dto.startDate,
-      endDate: dto.endDate,
+      startDate,
+      endDate,
       isHalfDay: Boolean(dto.isHalfDay),
       halfDayType: dto.isHalfDay ? (dto.halfDayType || HalfDayType.FIRST_HALF) : HalfDayType.FULL_DAY,
       totalDays: calculatedTotalDays,
@@ -123,10 +210,11 @@ export class LeavesService implements OnModuleInit {
     });
 
     const saved = await this.leaveRepo.save(leave);
+    await this.logAudit('LEAVE_APPLIED', saved, userId);
 
     return {
       success: true,
-      message: 'Leave application submitted successfully. Pending Admin approval.',
+      message: 'Leave application submitted successfully. Pending manager/admin approval.',
       data: saved,
     };
   }
@@ -173,12 +261,32 @@ export class LeavesService implements OnModuleInit {
   /**
    * Admin: Get all leaves across the organization with rich filters
    */
-  async getAllLeaves(query: QueryLeavesDto) {
+  async getAllLeaves(
+    query: QueryLeavesDto,
+    actor?: { id: number; roles?: string[] },
+  ) {
     const qb = this.leaveRepo
       .createQueryBuilder('l')
       .leftJoinAndSelect('l.user', 'user')
       .leftJoinAndSelect('l.approvedByUser', 'admin')
       .orderBy('l.createdAt', 'DESC');
+
+    const roles = (actor?.roles ?? []).map((r) => String(r).toUpperCase());
+    const isAdmin = !actor?.id || roles.includes(RoleCode.ADMIN);
+
+    if (!isAdmin) {
+      const teamIds = await this.hierarchyService.getSubordinateIds(
+        Number(actor!.id),
+        false,
+      );
+      if (!teamIds.length) {
+        return {
+          data: [],
+          meta: { total: 0, page: 1, limit: 100, totalPages: 0 },
+        };
+      }
+      qb.andWhere('l.userId IN (:...teamIds)', { teamIds });
+    }
 
     if (query.userId) {
       qb.andWhere('l.userId = :userId', { userId: parseInt(query.userId, 10) });
@@ -202,7 +310,7 @@ export class LeavesService implements OnModuleInit {
 
     if (query.search) {
       qb.andWhere(
-        '(user.name LIKE :search OR user.email LIKE :search OR l.reason LIKE :search OR l.leaveType LIKE :search)',
+        '(user.name LIKE :search OR user.mobile LIKE :search OR user.email LIKE :search OR l.reason LIKE :search OR l.leaveType LIKE :search)',
         { search: `%${query.search}%` },
       );
     }
@@ -229,7 +337,12 @@ export class LeavesService implements OnModuleInit {
   /**
    * Admin: Approve a leave application
    */
-  async approveLeave(leaveId: number, adminUserId: number, dto: ApproveLeaveDto) {
+  async approveLeave(
+    leaveId: number,
+    adminUserId: number,
+    dto: ApproveLeaveDto,
+    actor?: { id: number; roles?: string[] },
+  ) {
     const leave = await this.leaveRepo.findOne({
       where: { id: leaveId },
       relations: ['user'],
@@ -239,17 +352,37 @@ export class LeavesService implements OnModuleInit {
       throw new NotFoundException('Leave request not found');
     }
 
-    if (leave.status === LeaveStatus.APPROVED) {
-      throw new BadRequestException('Leave is already approved');
+    const roles = (actor?.roles ?? []).map((r) => String(r).toUpperCase());
+    const isAdmin = roles.includes(RoleCode.ADMIN);
+    if (!isAdmin && actor?.id) {
+      if (Number(leave.userId) === Number(actor.id)) {
+        throw new ForbiddenException('You cannot approve your own leave request.');
+      }
+      const teamIds = await this.hierarchyService.getSubordinateIds(
+        Number(actor.id),
+        false,
+      );
+      if (!teamIds.includes(Number(leave.userId))) {
+        throw new ForbiddenException('You can only approve leaves for your reporting team.');
+      }
+    }
+
+    if (leave.status !== LeaveStatus.PENDING) {
+      throw new BadRequestException(
+        `Cannot approve leave with status '${leave.status}'. Only PENDING leaves can be approved.`,
+      );
     }
 
     leave.status = LeaveStatus.APPROVED;
     leave.approvedBy = adminUserId;
     leave.approvedAt = new Date();
-    leave.adminRemarks = dto.adminRemarks || leave.adminRemarks || 'Approved by Admin';
+    leave.adminRemarks = dto.adminRemarks || leave.adminRemarks || 'Approved';
     leave.updatedBy = adminUserId;
 
     const saved = await this.leaveRepo.save(leave);
+    await this.logAudit('LEAVE_APPROVED', saved, adminUserId, {
+      adminRemarks: saved.adminRemarks,
+    });
 
     return {
       success: true,
@@ -259,9 +392,14 @@ export class LeavesService implements OnModuleInit {
   }
 
   /**
-   * Admin: Reject a leave application
+   * Admin / Reporting Manager: Reject a leave application
    */
-  async rejectLeave(leaveId: number, adminUserId: number, dto: RejectLeaveDto) {
+  async rejectLeave(
+    leaveId: number,
+    adminUserId: number,
+    dto: RejectLeaveDto,
+    actor?: { id: number; roles?: string[] },
+  ) {
     const leave = await this.leaveRepo.findOne({
       where: { id: leaveId },
       relations: ['user'],
@@ -271,13 +409,37 @@ export class LeavesService implements OnModuleInit {
       throw new NotFoundException('Leave request not found');
     }
 
+    const roles = (actor?.roles ?? []).map((r) => String(r).toUpperCase());
+    const isAdmin = roles.includes(RoleCode.ADMIN);
+    if (!isAdmin && actor?.id) {
+      if (Number(leave.userId) === Number(actor.id)) {
+        throw new ForbiddenException('You cannot reject your own leave request.');
+      }
+      const teamIds = await this.hierarchyService.getSubordinateIds(
+        Number(actor.id),
+        false,
+      );
+      if (!teamIds.includes(Number(leave.userId))) {
+        throw new ForbiddenException('You can only reject leaves for your reporting team.');
+      }
+    }
+
+    if (leave.status !== LeaveStatus.PENDING) {
+      throw new BadRequestException(
+        `Cannot reject leave with status '${leave.status}'. Only PENDING leaves can be rejected.`,
+      );
+    }
+
     leave.status = LeaveStatus.REJECTED;
     leave.approvedBy = adminUserId;
     leave.approvedAt = new Date();
-    leave.adminRemarks = dto.adminRemarks || 'Rejected by Admin';
+    leave.adminRemarks = dto.adminRemarks || 'Rejected';
     leave.updatedBy = adminUserId;
 
     const saved = await this.leaveRepo.save(leave);
+    await this.logAudit('LEAVE_REJECTED', saved, adminUserId, {
+      adminRemarks: saved.adminRemarks,
+    });
 
     return {
       success: true,
@@ -304,10 +466,20 @@ export class LeavesService implements OnModuleInit {
       throw new BadRequestException(`Cannot cancel leave with status: ${leave.status}`);
     }
 
+    if (leave.status === LeaveStatus.APPROVED) {
+      const todayIst = this.getTodayIstDate();
+      if (leave.startDate <= todayIst) {
+        throw new BadRequestException(
+          'Approved leaves that have already started or passed cannot be self-cancelled.',
+        );
+      }
+    }
+
     leave.status = LeaveStatus.CANCELLED;
     leave.updatedBy = userId;
 
     const saved = await this.leaveRepo.save(leave);
+    await this.logAudit('LEAVE_CANCELLED', saved, userId);
 
     return {
       success: true,
@@ -344,15 +516,41 @@ export class LeavesService implements OnModuleInit {
    * Get approved leaves for Attendance Calendar reflection
    * Returns a map of date string "YYYY-MM-DD" -> Leave Info
    */
-  async getApprovedLeavesForCalendar(userId?: number, month?: string, startDate?: string, endDate?: string) {
+  async getApprovedLeavesForCalendar(
+    actor: { id: number; roles?: string[] },
+    userId?: number,
+    month?: string,
+    startDate?: string,
+    endDate?: string,
+  ) {
+    const roles = (actor?.roles ?? []).map((r) => String(r).toUpperCase());
+    const isAdmin = roles.includes(RoleCode.ADMIN);
+
+    let scopedUserId = userId && !isNaN(Number(userId)) && Number(userId) > 0 ? Number(userId) : undefined;
+    if (!isAdmin && actor?.id) {
+      if (scopedUserId === undefined) {
+        scopedUserId = Number(actor.id);
+      } else if (scopedUserId !== Number(actor.id)) {
+        const teamIds = await this.hierarchyService.getSubordinateIds(
+          Number(actor.id),
+          true,
+        );
+        if (!teamIds.includes(scopedUserId)) {
+          throw new ForbiddenException(
+            'You do not have permission to view calendar leaves for this employee.',
+          );
+        }
+      }
+    }
+
     const qb = this.leaveRepo
       .createQueryBuilder('l')
       .leftJoinAndSelect('l.user', 'user')
       .leftJoinAndSelect('l.approvedByUser', 'admin')
       .where('l.status = :status', { status: LeaveStatus.APPROVED });
 
-    if (userId && !isNaN(Number(userId)) && Number(userId) > 0) {
-      qb.andWhere('l.userId = :userId', { userId: Number(userId) });
+    if (scopedUserId) {
+      qb.andWhere('l.userId = :userId', { userId: scopedUserId });
     }
 
     if (month && month.length === 7) {
@@ -406,11 +604,63 @@ export class LeavesService implements OnModuleInit {
   /**
    * Get leave KPI statistics
    */
-  async getLeaveStats(userId?: number, month?: string) {
+  async getLeaveStats(
+    actor?: { id: number; roles?: string[] },
+    queryUserId?: string,
+    scope?: string,
+    month?: string,
+  ) {
     const qb = this.leaveRepo.createQueryBuilder('l');
 
-    if (userId) {
-      qb.where('l.userId = :userId', { userId });
+    const roles = (actor?.roles ?? []).map((r) => String(r).toUpperCase());
+    const isAdmin = roles.includes(RoleCode.ADMIN);
+    const isManager =
+      roles.includes(RoleCode.STATE_HEAD) ||
+      roles.includes(RoleCode.CLUSTER_MANAGER) ||
+      roles.includes(RoleCode.BM);
+
+    if (actor?.id) {
+      if ((scope === 'all' || queryUserId === 'all') && (isAdmin || isManager)) {
+        if (!isAdmin) {
+          const teamIds = await this.hierarchyService.getSubordinateIds(
+            Number(actor.id),
+            false,
+          );
+          if (!teamIds.length) {
+            return {
+              data: {
+                total: 0,
+                pending: 0,
+                approved: 0,
+                rejected: 0,
+                cancelled: 0,
+                totalApprovedDays: 0,
+              },
+            };
+          }
+          qb.where('l.userId IN (:...teamIds)', { teamIds });
+        }
+      } else if (
+        queryUserId &&
+        !isNaN(parseInt(queryUserId, 10)) &&
+        (isAdmin || isManager)
+      ) {
+        const requestedId = parseInt(queryUserId, 10);
+        if (!isAdmin) {
+          const teamIds = await this.hierarchyService.getSubordinateIds(
+            Number(actor.id),
+            true,
+          );
+          if (!teamIds.includes(requestedId)) {
+            throw new ForbiddenException(
+              'You do not have access to leave stats for this user.',
+            );
+          }
+        }
+        qb.where('l.userId = :userId', { userId: requestedId });
+      } else {
+        qb.where('l.userId = :userId', { userId: Number(actor.id) });
+      }
     }
 
     if (month) {

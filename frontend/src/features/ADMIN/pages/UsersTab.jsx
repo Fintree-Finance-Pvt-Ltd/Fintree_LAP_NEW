@@ -7,76 +7,92 @@ import {
 import {
   FaCheck,
   FaEdit,
+  FaExchangeAlt,
   FaPlus,
   FaSearch,
   FaStar,
   FaTimes,
   FaTrashAlt,
+  FaUserCheck,
 } from "react-icons/fa";
 
 import { usersApi } from "../userApi";
-import { spokesApi } from "../../Spokes/spokeapi.js";
+import { hierarchyApi } from "../hierarchyApi";
+import { productsApi } from "../productsApi";
 import { partnerApi } from "../../Partners/partnerapi.js";
+
+const SALES_ROLES_REQUIRING_STATE = new Set([
+  "STATE_HEAD",
+  "CLUSTER_MANAGER",
+  "BM",
+  "RM",
+]);
+
+const ROLES_REQUIRING_MANAGER = new Set([
+  "CLUSTER_MANAGER",
+  "BM",
+  "RM",
+]);
+
+const REPORTING_HINT = {
+  RM: "RM must report to a Branch Manager (BM) in the selected state.",
+  BM: "BM can report to a Cluster Manager or directly to the State Head in the selected state.",
+  CLUSTER_MANAGER: "Cluster Manager reports to a State Head in the selected state.",
+  STATE_HEAD: "State Head oversees the selected state (reporting manager optional).",
+};
 
 const informationCards = [
   {
-    title: "Access controls",
+    title: "Sales hierarchy",
     points: [
-      "OAuth/OIDC and short-lived tokens",
-      "MFA for privileged and approval roles",
-      "Role + geography + case-assignment scope",
-      "Field-level masking for KYC/bank data",
+      "Country -> State -> State Head -> Cluster Manager -> BM -> RM",
+      "RMs report to their Branch Manager (BM)",
+      "BMs report to Cluster Manager or directly to State Head",
+      "Cluster Managers report to the State Head",
     ],
   },
   {
-    title: "Maker-checker conflicts",
+    title: "Authentication & identity",
     points: [
-      "No self-approval",
-      "Segregation of credit and operations",
-      "Bank detail change requires checker",
-      "Waiver/refund/adjustment controlled",
+      "Login via registered mobile number and password",
+      "Email address is optional during user onboarding",
+      "Role + geography + reporting line scope",
+      "No circular reporting chains allowed",
     ],
   },
   {
     title: "Lifecycle",
     points: [
       "Joiner / mover / leaver workflow",
-      "Access expiry and periodic recertification",
-      "Vendor and partner time-bound access",
+      "Reassign reporting managers anytime via Edit",
+      "Inactive users blocked from login and approvals",
       "Session and download audit",
     ],
   },
 ];
 
-const emptyAddUserForm = {
+const emptyFormState = {
   name: "",
+  mobile: "",
   email: "",
   password: "",
   roleId: "",
+  countryId: "",
+  stateId: "",
+  reportingTo: "",
   location: "",
   partnerId: "",
+  productIds: [],
 };
 
-const emptyForm = {
-  name: "",
-  email: "",
-  roleId: "",
-  location: "",
-};
-
-function getErrorMessage(
-  error,
-  fallbackMessage,
-) {
+function getErrorMessage(error, fallbackMessage) {
   const message =
     error?.response?.data?.message ||
     error?.response?.data?.error ||
     error?.message ||
     fallbackMessage;
 
-  return Array.isArray(message)
-    ? message.join(", ")
-    : String(message);
+  return Array.isArray(message) ? message.join(", ") : String(message);
 }
 
 function isCanceledRequest(error) {
@@ -88,18 +104,22 @@ function isCanceledRequest(error) {
   );
 }
 
-function StatusBadge({ children }) {
-  const value = String(
-    children || "",
-  ).toLowerCase();
+function unwrapArray(response, keys = []) {
+  const candidates = [];
+  for (const key of keys) {
+    candidates.push(response?.data?.data?.[key], response?.data?.[key], response?.[key]);
+  }
+  candidates.push(response?.data?.data, response?.data, response);
+  return candidates.find((item) => Array.isArray(item)) ?? [];
+}
 
-  const isInactive =
-    value === "inactive" ||
-    value === "disabled";
+function StatusBadge({ children }) {
+  const value = String(children || "").toLowerCase();
+  const isInactive = value === "inactive" || value === "disabled";
 
   return (
     <span
-      className={`inline-flex min-w-[80px] items-center justify-center rounded-full border px-4 py-2 text-sm font-bold shadow-sm ${
+      className={`inline-flex min-w-[80px] items-center justify-center rounded-full border px-3.5 py-1.5 text-xs font-bold shadow-sm ${
         isInactive
           ? "border-slate-200 bg-slate-100 text-slate-600"
           : "border-emerald-200 bg-emerald-50 text-emerald-700"
@@ -110,8 +130,10 @@ function StatusBadge({ children }) {
   );
 }
 
-function AddUserModal({
+function UserFormModal({
+  mode = "add",
   open,
+  user = null,
   onClose,
   onSubmit,
   submitting = false,
@@ -120,116 +142,246 @@ function AddUserModal({
   rolesLoading = false,
   rolesError = "",
   onRetryRoles,
-  spokes = [],
-  spokesLoading = false,
-  spokesError = "",
-  onRetrySpokes,
+  countries = [],
+  countriesLoading = false,
   partners = [],
   partnersLoading = false,
-  partnersError = "",
-  onRetryPartners,
+  products = [],
+  productsLoading = false,
 }) {
-  const [form, setForm] =
-    useState(emptyAddUserForm);
+  const isEdit = mode === "edit";
+  const [form, setForm] = useState(emptyFormState);
+  const [states, setStates] = useState([]);
+  const [statesLoading, setStatesLoading] = useState(false);
+  const [managers, setManagers] = useState([]);
+  const [managersLoading, setManagersLoading] = useState(false);
+  const [error, setError] = useState("");
 
-  const [error, setError] =
-    useState("");
+  const selectedRole = useMemo(
+    () => roles.find((r) => String(r.id) === String(form.roleId)) || null,
+    [roles, form.roleId],
+  );
+  const selectedRoleCode = String(selectedRole?.code || "").toUpperCase();
+  const requiresState = SALES_ROLES_REQUIRING_STATE.has(selectedRoleCode);
+  const requiresManager = ROLES_REQUIRING_MANAGER.has(selectedRoleCode);
 
-  if (!open) {
+  useEffect(() => {
+    if (!open) return;
+
+    if (isEdit && user) {
+      setForm({
+        name: user.name === "-" ? "" : user.name || "",
+        mobile: user.mobile || "",
+        email: user.email && user.email !== "-" ? user.email : "",
+        password: "",
+        roleId: user.roleId ? String(user.roleId) : "",
+        countryId: user.countryId ? String(user.countryId) : "",
+        stateId: user.stateId ? String(user.stateId) : "",
+        reportingTo: user.reportingTo ? String(user.reportingTo) : "",
+        location:
+          user.location === "-" || user.location === "Not Assigned"
+            ? ""
+            : user.location || "",
+        partnerId: user.partnerId ? String(user.partnerId) : "",
+        productIds: Array.isArray(user.productIds)
+          ? user.productIds.map(Number)
+          : Array.isArray(user.products)
+            ? user.products.map((p) => Number(p.id))
+            : [],
+      });
+    } else {
+      const defaultCountry = countries.length === 1 ? String(countries[0].id) : "";
+      setForm({ ...emptyFormState, countryId: defaultCountry });
+    }
+    setError("");
+  }, [open, isEdit, user, countries]);
+
+  useEffect(() => {
+    if (!open || !form.countryId) {
+      setStates([]);
+      return;
+    }
+
+    let cancelled = false;
+    setStatesLoading(true);
+    hierarchyApi
+      .getStates(form.countryId)
+      .then((res) => {
+        if (!cancelled) {
+          setStates(unwrapArray(res, ["states"]));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setStates([]);
+      })
+      .finally(() => {
+        if (!cancelled) setStatesLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, form.countryId]);
+
+  useEffect(() => {
+    if (!open || !selectedRoleCode) {
+      setManagers([]);
+      return;
+    }
+
+    let cancelled = false;
+    setManagersLoading(true);
+    hierarchyApi
+      .getReportingManagers({
+        roleCode: selectedRoleCode,
+        stateId: form.stateId || undefined,
+        countryId: form.countryId || undefined,
+        excludeUserId: isEdit && user?.id ? user.id : undefined,
+      })
+      .then((res) => {
+        if (!cancelled) {
+          setManagers(unwrapArray(res, ["managers"]));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setManagers([]);
+      })
+      .finally(() => {
+        if (!cancelled) setManagersLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, selectedRoleCode, form.stateId, form.countryId, isEdit, user?.id]);
+
+  if (!open || (isEdit && !user)) {
     return null;
   }
 
   const handleChange = (event) => {
-    const {
-      name,
-      value,
-    } = event.target;
+    const { name, value } = event.target;
+    setForm((prev) => {
+      const next = { ...prev, [name]: value };
+      if (name === "countryId") {
+        next.stateId = "";
+        next.reportingTo = "";
+      } else if (name === "stateId" || name === "roleId") {
+        next.reportingTo = "";
+      }
+      return next;
+    });
+    setError("");
+  };
 
-    setForm((previous) => ({
-      ...previous,
-      [name]: value,
-    }));
-
+  const handleToggleProduct = (productId) => {
+    const id = Number(productId);
+    setForm((prev) => {
+      const current = Array.isArray(prev.productIds) ? prev.productIds : [];
+      const exists = current.includes(id);
+      return {
+        ...prev,
+        productIds: exists
+          ? current.filter((item) => item !== id)
+          : [...current, id],
+      };
+    });
     setError("");
   };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
 
-    const hasEmptyField =
-      Object.values(form).some(
-        (value) =>
-          !String(value ?? "").trim(),
-      );
+    const name = form.name.trim();
+    const mobileDigits = form.mobile.replace(/[^\d]/g, "");
+    const email = form.email.trim().toLowerCase();
 
-    if (hasEmptyField) {
-      setError(
-        "Please complete all fields.",
-      );
+    if (!name) {
+      setError("Full name is required.");
       return;
     }
 
-    if (String(form.password).length < 8) {
-      setError(
-        "Password must contain at least 8 characters.",
-      );
+    if (mobileDigits.length < 10 || mobileDigits.length > 15) {
+      setError("Mobile number must contain 10 to 15 digits.");
+      return;
+    }
+
+    if (!isEdit && String(form.password).length < 8) {
+      setError("Password must contain at least 8 characters.");
+      return;
+    }
+
+    if (isEdit && form.password && String(form.password).length < 8) {
+      setError("New password must contain at least 8 characters.");
+      return;
+    }
+
+    if (!form.roleId) {
+      setError("Please select a role.");
+      return;
+    }
+
+    if (requiresState && (!form.countryId || !form.stateId)) {
+      setError("Country and State are required for the selected role.");
+      return;
+    }
+
+    if (requiresManager && !form.reportingTo) {
+      setError("Please select a reporting manager for this role.");
       return;
     }
 
     try {
-      await onSubmit(form);
-
-      setForm(emptyAddUserForm);
-      setError("");
+      await onSubmit({
+        name,
+        mobile: mobileDigits,
+        email: email || undefined,
+        password: form.password || undefined,
+        roleId: Number(form.roleId),
+        countryId: form.countryId ? Number(form.countryId) : null,
+        stateId: form.stateId ? Number(form.stateId) : null,
+        reportingTo: form.reportingTo ? Number(form.reportingTo) : null,
+        location: form.location.trim() || undefined,
+        partnerId: form.partnerId ? Number(form.partnerId) : null,
+        productIds: Array.isArray(form.productIds) ? form.productIds : [],
+      });
     } catch (submissionError) {
-      console.error(
-        "User submission failed:",
-        submissionError,
-      );
+      console.error("User save failed:", submissionError);
     }
-  };
-
-  const handleClose = () => {
-    setForm(emptyAddUserForm);
-    setError("");
-    onClose();
   };
 
   const inputClasses =
     "h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-800 outline-none transition focus:border-indigo-500 focus:bg-white focus:ring-4 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:opacity-60";
 
   return (
-    <div className="fixed inset-0 z-[100] grid place-items-center bg-slate-950/60 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-2xl overflow-hidden rounded-3xl bg-white shadow-2xl">
+    <div className="fixed inset-0 z-[100] grid place-items-center overflow-y-auto bg-slate-950/60 p-4 backdrop-blur-sm">
+      <div className="my-auto w-full max-w-2xl overflow-hidden rounded-3xl bg-white shadow-2xl">
         <div className="flex items-start justify-between border-b border-slate-200 px-6 py-5">
           <div>
             <h2 className="text-xl font-bold text-slate-800">
-              Add User
+              {isEdit ? "Edit User" : "Add User"}
             </h2>
-
             <p className="mt-1 text-sm text-slate-500">
-              Create a new LAP system user
-              and assign access.
+              {isEdit
+                ? "Update user details, login mobile, role, and reporting hierarchy."
+                : "Create a new user with mobile login and sales reporting hierarchy."}
             </p>
           </div>
 
           <button
             type="button"
-            onClick={handleClose}
+            onClick={onClose}
+            disabled={submitting}
             className="grid h-9 w-9 place-items-center rounded-xl bg-slate-100 text-slate-600 transition hover:bg-slate-200"
           >
             <FaTimes />
           </button>
         </div>
 
-        <form
-          onSubmit={handleSubmit}
-          className="p-6"
-        >
+        <form onSubmit={handleSubmit} className="p-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <label className="grid gap-2 text-sm font-semibold text-slate-700">
-              Full name
-
+            <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+              <span>Full name *</span>
               <input
                 name="name"
                 value={form.name}
@@ -240,183 +392,245 @@ function AddUserModal({
               />
             </label>
 
-            <label className="grid gap-2 text-sm font-semibold text-slate-700">
-              Email address
+            <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+              <span>Mobile number *</span>
+              <input
+                name="mobile"
+                type="tel"
+                inputMode="numeric"
+                value={form.mobile}
+                onChange={handleChange}
+                placeholder="10-digit mobile number"
+                disabled={submitting}
+                className={inputClasses}
+              />
+            </label>
 
+            <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+              <span>Email address (Optional)</span>
               <input
                 name="email"
                 type="email"
                 value={form.email}
                 onChange={handleChange}
-                placeholder="name@fintree.in"
+                placeholder="name@fintree.in (optional)"
                 disabled={submitting}
                 className={inputClasses}
               />
             </label>
 
-            <label className="grid gap-2 text-sm font-semibold text-slate-700">
-              Password
-
+            <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+              <span>{isEdit ? "New password (Optional)" : "Password *"}</span>
               <input
                 name="password"
                 type="password"
                 value={form.password}
                 onChange={handleChange}
-                placeholder="Minimum 8 characters"
+                placeholder={isEdit ? "Leave blank to keep current" : "Minimum 8 characters"}
                 autoComplete="new-password"
-                minLength={8}
                 disabled={submitting}
                 className={inputClasses}
               />
             </label>
 
-            <label className="grid gap-2 text-sm font-semibold text-slate-700">
-              Role
-
+            <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+              <span>Role *</span>
               <select
                 name="roleId"
                 value={form.roleId}
                 onChange={handleChange}
-                disabled={
-                  rolesLoading ||
-                  submitting
-                }
+                disabled={rolesLoading || submitting}
                 className={inputClasses}
               >
                 <option value="">
-                  {rolesLoading
-                    ? "Loading roles..."
-                    : roles.length === 0
-                      ? "No roles available"
-                      : "Select role"}
+                  {rolesLoading ? "Loading roles..." : "Select role"}
                 </option>
-
                 {roles.map((role) => (
-                  <option
-                    key={role.id}
-                    value={String(role.id)}
-                  >
+                  <option key={role.id} value={String(role.id)}>
                     {role.name}
                   </option>
                 ))}
               </select>
-
               {rolesError && (
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs font-medium text-red-600">
-                    {rolesError}
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={onRetryRoles}
-                    className="text-xs font-bold text-indigo-600 hover:text-indigo-500"
-                  >
-                    Retry
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={onRetryRoles}
+                  className="text-left text-xs font-bold text-indigo-600"
+                >
+                  Retry loading roles
+                </button>
               )}
             </label>
 
-            <label className="grid gap-2 text-sm font-semibold text-slate-700">
-              Location
-
+            <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+              <span>Country {requiresState ? "*" : "(Optional)"}</span>
               <select
-                name="location"
-                value={form.location}
+                name="countryId"
+                value={form.countryId}
                 onChange={handleChange}
-                disabled={
-                  spokesLoading ||
-                  submitting
-                }
+                disabled={countriesLoading || submitting}
                 className={inputClasses}
               >
                 <option value="">
-                  {spokesLoading
-                    ? "Loading spokes..."
-                    : spokes.length === 0
-                      ? "No spokes available"
-                      : "Select spoke"}
+                  {countriesLoading ? "Loading countries..." : "Select country"}
                 </option>
-
-                {spokes.map((spoke) => (
-                  <option
-                    key={spoke.id}
-                    value={spoke.name}
-                  >
-                    {spoke.name}
+                {countries.map((country) => (
+                  <option key={country.id} value={String(country.id)}>
+                    {country.name} ({country.code})
                   </option>
                 ))}
               </select>
-
-              {spokesError && (
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs font-medium text-red-600">
-                    {spokesError}
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={onRetrySpokes}
-                    className="text-xs font-bold text-indigo-600 hover:text-indigo-500"
-                  >
-                    Retry
-                  </button>
-                </div>
-              )}
             </label>
 
-            <label className="grid gap-2 text-sm font-semibold text-slate-700">
-              Partner
+            <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+              <span>State {requiresState ? "*" : "(Optional)"}</span>
+              <select
+                name="stateId"
+                value={form.stateId}
+                onChange={handleChange}
+                disabled={!form.countryId || statesLoading || submitting}
+                className={inputClasses}
+              >
+                <option value="">
+                  {!form.countryId
+                    ? "Select country first"
+                    : statesLoading
+                      ? "Loading states..."
+                      : states.length === 0
+                        ? "No states in country"
+                        : "Select state"}
+                </option>
+                {states.map((state) => (
+                  <option key={state.id} value={String(state.id)}>
+                    {state.name}
+                  </option>
+                ))}
+              </select>
+            </label>
 
+            <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+              <span>Reporting manager {requiresManager ? "*" : "(Optional)"}</span>
+              <select
+                name="reportingTo"
+                value={form.reportingTo}
+                onChange={handleChange}
+                disabled={managersLoading || submitting || !selectedRoleCode}
+                className={inputClasses}
+              >
+                <option value="">
+                  {!selectedRoleCode
+                    ? "Select role first"
+                    : managersLoading
+                      ? "Loading eligible managers..."
+                      : managers.length === 0
+                        ? "No eligible managers found"
+                        : "Select reporting manager"}
+                </option>
+                {managers.map((manager) => (
+                  <option key={manager.id} value={String(manager.id)}>
+                    {manager.name} ({manager.roleName || manager.roleCode})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+              <span>Branch / Area (Optional)</span>
+              <input
+                name="location"
+                value={form.location}
+                onChange={handleChange}
+                placeholder="e.g. Andheri West Branch"
+                disabled={submitting}
+                className={inputClasses}
+              />
+            </label>
+
+            <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+              <span>Partner (Optional)</span>
               <select
                 name="partnerId"
                 value={form.partnerId}
                 onChange={handleChange}
-                disabled={
-                  partnersLoading ||
-                  submitting
-                }
+                disabled={partnersLoading || submitting}
                 className={inputClasses}
               >
                 <option value="">
-                  {partnersLoading
-                    ? "Loading partners..."
-                    : partners.length === 0
-                      ? "No active partners available"
-                      : "Select partner"}
+                  {partnersLoading ? "Loading partners..." : "Internal / None"}
                 </option>
-
                 {partners.map((partner) => (
-                  <option
-                    key={partner.id}
-                    value={String(partner.id)}
-                  >
+                  <option key={partner.id} value={String(partner.id)}>
                     {partner.name}
-                    {partner.code
-                      ? ` — ${partner.code}`
-                      : ""}
+                    {partner.code ? ` — ${partner.code}` : ""}
                   </option>
                 ))}
               </select>
+            </label>
 
-              {partnersError && (
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs font-medium text-red-600">
-                    {partnersError}
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={onRetryPartners}
-                    className="text-xs font-bold text-indigo-600 hover:text-indigo-500"
-                  >
-                    Retry
-                  </button>
+            <div className="grid gap-2 text-sm font-semibold text-slate-700 sm:col-span-2">
+              <div className="flex items-center justify-between gap-2">
+                <span>Assigned Products (Single or Multiple)</span>
+                <span className="text-xs font-medium text-slate-400">
+                  Only checked products show in lead onboarding
+                </span>
+              </div>
+              {productsLoading ? (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-500">
+                  Loading products...
+                </div>
+              ) : products.length ? (
+                <div className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
+                  {products.map((product) => {
+                    const pid = Number(product.id);
+                    const checked = (form.productIds || []).includes(pid);
+                    return (
+                      <button
+                        key={pid}
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => handleToggleProduct(pid)}
+                        className={`flex min-h-[38px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                          checked
+                            ? "border-indigo-500 bg-indigo-600 text-white shadow-xs"
+                            : "border-slate-200 bg-white text-slate-700 hover:border-indigo-300"
+                        }`}
+                      >
+                        <span
+                          className={`grid h-4 w-4 place-items-center rounded border text-[10px] ${
+                            checked
+                              ? "border-white/60 bg-white/20 text-white"
+                              : "border-slate-300 bg-slate-50 text-transparent"
+                          }`}
+                        >
+                          ✓
+                        </span>
+                        <span>{product.name}</span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] ${
+                            checked
+                              ? "bg-white/20 text-white"
+                              : "bg-slate-100 text-slate-500"
+                          }`}
+                        >
+                          {product.code}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-700">
+                  No active products found. Add products under Admin → Products first.
                 </div>
               )}
-            </label>
+            </div>
           </div>
+
+          {REPORTING_HINT[selectedRoleCode] && (
+            <p className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-semibold text-indigo-700">
+              {REPORTING_HINT[selectedRoleCode]}
+            </p>
+          )}
 
           {(error || submitError) && (
             <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-600">
@@ -427,340 +641,27 @@ function AddUserModal({
           <div className="mt-6 flex flex-col-reverse justify-end gap-3 sm:flex-row">
             <button
               type="button"
-              onClick={handleClose}
+              onClick={onClose}
               disabled={submitting}
-              className="h-11 rounded-xl border border-slate-200 bg-white px-5 text-sm font-bold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+              className="h-11 rounded-xl border border-slate-200 bg-white px-5 text-sm font-bold text-slate-600 transition hover:bg-slate-50 disabled:opacity-60"
             >
               Cancel
             </button>
 
             <button
               type="submit"
-              disabled={
-                submitting ||
-                rolesLoading ||
-                roles.length === 0 ||
-                spokesLoading ||
-                spokes.length === 0 ||
-                partnersLoading ||
-                partners.length === 0
-              }
+              disabled={submitting || rolesLoading}
               className="flex h-11 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 text-sm font-bold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {submitting ? (
                 <>
                   <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
-                  Saving...
+                  {isEdit ? "Updating..." : "Saving..."}
                 </>
               ) : (
                 <>
                   <FaCheck />
-                  Add User
-                </>
-              )}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-
-function EditUserModal({
-  open,
-  user,
-  onClose,
-  onSubmit,
-  updating = false,
-  updateError = "",
-  roles = [],
-  rolesLoading = false,
-  rolesError = "",
-  onRetryRoles,
-  spokes = [],
-  spokesLoading = false,
-  spokesError = "",
-  onRetrySpokes,
-}) {
-  const [form, setForm] =
-    useState(emptyForm);
-
-  const [error, setError] =
-    useState("");
-
-  useEffect(() => {
-    if (!open || !user) {
-      return;
-    }
-
-    setForm({
-      name:
-        user.name === "-"
-          ? ""
-          : user.name || "",
-      email:
-        user.email === "-"
-          ? ""
-          : user.email || "",
-      roleId:
-        user.roleId
-          ? String(user.roleId)
-          : "",
-      location:
-        user.location === "-" ||
-        user.location === "Not Assigned"
-          ? ""
-          : user.location || "",
-    });
-
-    setError("");
-  }, [open, user]);
-
-  if (!open || !user) {
-    return null;
-  }
-
-  const handleChange = (event) => {
-    const {
-      name,
-      value,
-    } = event.target;
-
-    setForm((previous) => ({
-      ...previous,
-      [name]: value,
-    }));
-
-    setError("");
-  };
-
-  const handleSubmit = async (event) => {
-    event.preventDefault();
-
-    const requiredValues = [
-      form.name,
-      form.email,
-      form.roleId,
-      form.location,
-    ];
-
-    const hasEmptyField =
-      requiredValues.some(
-        (value) =>
-          !String(value ?? "").trim(),
-      );
-
-    if (hasEmptyField) {
-      setError(
-        "Please complete all required fields.",
-      );
-      return;
-    }
-
-    try {
-      await onSubmit(form);
-    } catch (submissionError) {
-      console.error(
-        "User update failed:",
-        submissionError,
-      );
-    }
-  };
-
-  const inputClasses =
-    "h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-800 outline-none transition focus:border-indigo-500 focus:bg-white focus:ring-4 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:opacity-60";
-
-  return (
-    <div className="fixed inset-0 z-[100] grid place-items-center bg-slate-950/60 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-2xl overflow-hidden rounded-3xl bg-white shadow-2xl">
-        <div className="flex items-start justify-between border-b border-slate-200 px-6 py-5">
-          <div>
-            <h2 className="text-xl font-bold text-slate-800">
-              Edit User
-            </h2>
-
-            <p className="mt-1 text-sm text-slate-500">
-              Update the LAP system user
-              and assigned access.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={updating}
-            className="grid h-9 w-9 place-items-center rounded-xl bg-slate-100 text-slate-600 transition hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <FaTimes />
-          </button>
-        </div>
-
-        <form
-          onSubmit={handleSubmit}
-          className="p-6"
-        >
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <label className="grid gap-2 text-sm font-semibold text-slate-700">
-              Full name
-
-              <input
-                name="name"
-                value={form.name}
-                onChange={handleChange}
-                placeholder="Enter full name"
-                disabled={updating}
-                className={inputClasses}
-              />
-            </label>
-
-            <label className="grid gap-2 text-sm font-semibold text-slate-700">
-              Email address
-
-              <input
-                name="email"
-                type="email"
-                value={form.email}
-                onChange={handleChange}
-                placeholder="name@fintree.in"
-                disabled={updating}
-                className={inputClasses}
-              />
-            </label>
-
-            <label className="grid gap-2 text-sm font-semibold text-slate-700">
-              Role
-
-              <select
-                name="roleId"
-                value={form.roleId}
-                onChange={handleChange}
-                disabled={
-                  rolesLoading ||
-                  updating
-                }
-                className={inputClasses}
-              >
-                <option value="">
-                  {rolesLoading
-                    ? "Loading roles..."
-                    : roles.length === 0
-                      ? "No roles available"
-                      : "Select role"}
-                </option>
-
-                {roles.map((role) => (
-                  <option
-                    key={role.id}
-                    value={String(role.id)}
-                  >
-                    {role.name}
-                  </option>
-                ))}
-              </select>
-
-              {rolesError && (
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs font-medium text-red-600">
-                    {rolesError}
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={onRetryRoles}
-                    className="text-xs font-bold text-indigo-600 hover:text-indigo-500"
-                  >
-                    Retry
-                  </button>
-                </div>
-              )}
-            </label>
-
-            <label className="grid gap-2 text-sm font-semibold text-slate-700">
-              Location
-
-              <select
-                name="location"
-                value={form.location}
-                onChange={handleChange}
-                disabled={
-                  spokesLoading ||
-                  updating
-                }
-                className={inputClasses}
-              >
-                <option value="">
-                  {spokesLoading
-                    ? "Loading spokes..."
-                    : spokes.length === 0
-                      ? "No spokes available"
-                      : "Select spoke"}
-                </option>
-
-                {spokes.map((spoke) => (
-                  <option
-                    key={spoke.id}
-                    value={spoke.name}
-                  >
-                    {spoke.name}
-                  </option>
-                ))}
-              </select>
-
-              {spokesError && (
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs font-medium text-red-600">
-                    {spokesError}
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={onRetrySpokes}
-                    className="text-xs font-bold text-indigo-600 hover:text-indigo-500"
-                  >
-                    Retry
-                  </button>
-                </div>
-              )}
-            </label>
-          </div>
-
-          {(error || updateError) && (
-            <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-600">
-              {error || updateError}
-            </p>
-          )}
-
-          <div className="mt-6 flex flex-col-reverse justify-end gap-3 sm:flex-row">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={updating}
-              className="h-11 rounded-xl border border-slate-200 bg-white px-5 text-sm font-bold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              Cancel
-            </button>
-
-            <button
-              type="submit"
-              disabled={
-                updating ||
-                rolesLoading ||
-                roles.length === 0 ||
-                spokesLoading ||
-                spokes.length === 0
-              }
-              className="flex h-11 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 text-sm font-bold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {updating ? (
-                <>
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
-                  Updating...
-                </>
-              ) : (
-                <>
-                  <FaCheck />
-                  Update User
+                  {isEdit ? "Update User" : "Add User"}
                 </>
               )}
             </button>
@@ -779,29 +680,23 @@ function DeleteUserModal({
   deleting = false,
   deleteError = "",
 }) {
-  if (!open || !user) {
-    return null;
-  }
+  if (!open || !user) return null;
 
   return (
     <div className="fixed inset-0 z-[110] grid place-items-center bg-slate-950/60 p-4 backdrop-blur-sm">
       <div className="w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl">
         <div className="flex items-start justify-between border-b border-slate-200 px-6 py-5">
           <div>
-            <h2 className="text-xl font-bold text-slate-800">
-              Delete User
-            </h2>
-
+            <h2 className="text-xl font-bold text-slate-800">Deactivate User</h2>
             <p className="mt-1 text-sm text-slate-500">
-              Confirm removal of system access.
+              Disable login access while preserving historical leads, attendance, and audit trail.
             </p>
           </div>
-
           <button
             type="button"
             onClick={onClose}
             disabled={deleting}
-            className="grid h-9 w-9 place-items-center rounded-xl bg-slate-100 text-slate-600 transition hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
+            className="grid h-9 w-9 place-items-center rounded-xl bg-slate-100 text-slate-600 transition hover:bg-slate-200"
           >
             <FaTimes />
           </button>
@@ -810,16 +705,11 @@ function DeleteUserModal({
         <div className="p-6">
           <div className="rounded-2xl border border-red-200 bg-red-50 p-4">
             <p className="text-sm font-semibold text-slate-800">
-              Are you sure you want to delete{" "}
-              <span className="font-extrabold">
-                {user.name || "this user"}
-              </span>
-              ?
+              Are you sure you want to deactivate{" "}
+              <span className="font-extrabold">{user.name || "this user"}</span>?
             </p>
-
             <p className="mt-2 text-sm leading-6 text-slate-600">
-              This will remove the user&apos;s
-              active system access.
+              This will disable login access immediately. Existing leads and audit logs will be kept, and you can reactivate the user anytime.
             </p>
           </div>
 
@@ -834,28 +724,18 @@ function DeleteUserModal({
               type="button"
               onClick={onClose}
               disabled={deleting}
-              className="h-11 rounded-xl border border-slate-200 bg-white px-5 text-sm font-bold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+              className="h-11 rounded-xl border border-slate-200 bg-white px-5 text-sm font-bold text-slate-600 transition hover:bg-slate-50"
             >
               Cancel
             </button>
-
             <button
               type="button"
               onClick={onConfirm}
               disabled={deleting}
-              className="flex h-11 items-center justify-center gap-2 rounded-xl bg-red-600 px-5 text-sm font-bold text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-60"
+              className="flex h-11 items-center justify-center gap-2 rounded-xl bg-red-600 px-5 text-sm font-bold text-white transition hover:bg-red-500 disabled:opacity-60"
             >
-              {deleting ? (
-                <>
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
-                  Deleting...
-                </>
-              ) : (
-                <>
-                  <FaTrashAlt />
-                  Delete User
-                </>
-              )}
+              <FaTrashAlt />
+              {deleting ? "Deactivating..." : "Deactivate User"}
             </button>
           </div>
         </div>
@@ -864,932 +744,883 @@ function DeleteUserModal({
   );
 }
 
-function getRoleName(user) {
-  const role =
-    user?.primaryRole ||
-    user?.role ||
-    user?.roles?.[0];
+function ReassignManagerModal({
+  open,
+  users = [],
+  initialFromManagerId = "",
+  onClose,
+  onSubmit,
+  submitting = false,
+  submitError = "",
+}) {
+  const [fromManagerId, setFromManagerId] = useState("");
+  const [toManagerId, setToManagerId] = useState("");
+  const [deactivateOldManager, setDeactivateOldManager] = useState(false);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
 
-  if (!role) {
-    return "Not Assigned";
-  }
+  const managerCandidates = useMemo(
+    () =>
+      users.filter((u) =>
+        ["ADMIN", "STATE_HEAD", "CLUSTER_MANAGER", "BM"].includes(
+          String(u.roleCode || "").toUpperCase(),
+        ),
+      ),
+    [users],
+  );
 
-  if (typeof role === "string") {
-    return role;
-  }
+  useEffect(() => {
+    if (!open) return;
+    setFromManagerId(initialFromManagerId ? String(initialFromManagerId) : "");
+    setToManagerId("");
+    setDeactivateOldManager(false);
+    setReason("");
+    setError("");
+  }, [open, initialFromManagerId]);
+
+  if (!open) return null;
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!fromManagerId || !toManagerId) {
+      setError("Please select both the outgoing manager and the new reporting manager.");
+      return;
+    }
+    if (fromManagerId === toManagerId) {
+      setError("Outgoing and new manager cannot be the same person.");
+      return;
+    }
+    try {
+      await onSubmit({
+        fromManagerId: Number(fromManagerId),
+        toManagerId: Number(toManagerId),
+        deactivateOldManager,
+        reason: reason.trim() || undefined,
+      });
+    } catch {
+      // handled by parent
+    }
+  };
+
+  const inputClasses =
+    "h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-800 outline-none focus:border-indigo-500 focus:bg-white";
 
   return (
-    role?.name ||
-    role?.roleName ||
-    role?.role ||
-    role?.code ||
-    "Not Assigned"
+    <div className="fixed inset-0 z-[110] grid place-items-center bg-slate-950/60 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-lg overflow-hidden rounded-3xl bg-white shadow-2xl">
+        <div className="flex items-start justify-between border-b border-slate-200 px-6 py-5">
+          <div>
+            <h2 className="text-xl font-bold text-slate-800">
+              Replace / Reassign Reporting Manager
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Transfer all reporting team members, pending unlock approvals, and open cases to a new manager.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={submitting}
+            className="grid h-9 w-9 place-items-center rounded-xl bg-slate-100 text-slate-600 hover:bg-slate-200"
+          >
+            <FaTimes />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4 p-6">
+          <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+            <span>Outgoing Manager (Leaving / Changing) *</span>
+            <select
+              value={fromManagerId}
+              onChange={(e) => {
+                setFromManagerId(e.target.value);
+                setError("");
+              }}
+              className={inputClasses}
+            >
+              <option value="">Select outgoing manager</option>
+              {managerCandidates.map((m) => (
+                <option key={m.id} value={String(m.id)}>
+                  {m.name} ({m.role}) {m.stateName ? `• ${m.stateName}` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+            <span>New Reporting Manager *</span>
+            <select
+              value={toManagerId}
+              onChange={(e) => {
+                setToManagerId(e.target.value);
+                setError("");
+              }}
+              className={inputClasses}
+            >
+              <option value="">Select new manager</option>
+              {managerCandidates
+                .filter((m) => String(m.id) !== String(fromManagerId))
+                .map((m) => (
+                  <option key={m.id} value={String(m.id)}>
+                    {m.name} ({m.role}) {m.stateName ? `• ${m.stateName}` : ""}
+                  </option>
+                ))}
+            </select>
+          </label>
+
+          <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+            <span>Reason (Optional)</span>
+            <input
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="e.g. Manager resigned / appointed replacement"
+              className={inputClasses}
+            />
+          </label>
+
+          <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-sm font-semibold text-slate-700">
+            <input
+              type="checkbox"
+              checked={deactivateOldManager}
+              onChange={(e) => setDeactivateOldManager(e.target.checked)}
+              className="h-4 w-4 accent-indigo-600"
+            />
+            <span>Deactivate outgoing user (mark as left/inactive)</span>
+          </label>
+
+          {(error || submitError) && (
+            <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-600">
+              {error || submitError}
+            </p>
+          )}
+
+          <div className="flex justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={submitting}
+              className="h-11 rounded-xl border border-slate-200 bg-white px-5 text-sm font-bold text-slate-600 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="flex h-11 items-center gap-2 rounded-xl bg-indigo-600 px-5 text-sm font-bold text-white hover:bg-indigo-500 disabled:opacity-60"
+            >
+              <FaExchangeAlt />
+              {submitting ? "Reassigning..." : "Reassign Team"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
   );
 }
 
-// function normalizeUser(user) {
-//   const fullName =
-//     user?.name ||
-//     [
-//       user?.firstName,
-//       user?.lastName,
-//     ]
-//       .filter(Boolean)
-//       .join(" ");
+function ReassignLeadsModal({
+  open,
+  users = [],
+  onClose,
+  onSubmit,
+  submitting = false,
+  submitError = "",
+}) {
+  const [fromRmId, setFromRmId] = useState("");
+  const [toRmId, setToRmId] = useState("");
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
 
-//   const location =
-//     user?.location?.name ||
-//     user?.organizationUnit?.name ||
-//     user?.spoke?.name ||
-//     user?.hub?.name ||
-//     user?.location ||
-//     "-";
+  const rmCandidates = useMemo(
+    () =>
+      users.filter((u) => String(u.roleCode || "").toUpperCase() === "RM"),
+    [users],
+  );
 
-//   const mfaEnabled =
-//     user?.mfaEnabled ??
-//     user?.mfa_enabled ??
-//     user?.isMfaEnabled;
+  const activeRmTargets = useMemo(
+    () =>
+      rmCandidates.filter(
+        (u) => u.isActive && String(u.id) !== String(fromRmId),
+      ),
+    [rmCandidates, fromRmId],
+  );
 
-//   const statusValue = String(
-//     user?.status || "",
-//   ).toUpperCase();
+  useEffect(() => {
+    if (!open) return;
+    setFromRmId("");
+    setToRmId("");
+    setReason("");
+    setError("");
+  }, [open]);
 
-//   const active =
-//     user?.isActive ??
-//     user?.active ??
-//     statusValue === "ACTIVE";
+  if (!open) return null;
 
-//   return {
-//     id: user?.id,
-//     name: fullName || "-",
-//     email: user?.email || "-",
-//     role: getRoleName(user),
-//     location,
-//     dataScope:
-//       user?.dataScope ||
-//       user?.data_scope ||
-//       "Assigned Cases",
-//     mfa:
-//       mfaEnabled === false
-//         ? "Disabled"
-//         : "Enabled",
-//     status:
-//       active === false
-//         ? "Inactive"
-//         : "Active",
-//   };
-// }
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!fromRmId || !toRmId) {
+      setError("Please select both source RM and target RM.");
+      return;
+    }
+    if (fromRmId === toRmId) {
+      setError("Source and target RM cannot be the same user.");
+      return;
+    }
+    try {
+      await onSubmit({
+        fromRmId: Number(fromRmId),
+        toRmId: Number(toRmId),
+        reason: reason.trim() || undefined,
+      });
+    } catch {
+      // handled by parent
+    }
+  };
+
+  const inputClasses =
+    "h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-800 outline-none focus:border-indigo-500 focus:bg-white";
+
+  return (
+    <div className="fixed inset-0 z-[110] grid place-items-center bg-slate-950/60 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-lg overflow-hidden rounded-3xl bg-white shadow-2xl">
+        <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4 sm:px-6 sm:py-5">
+          <div>
+            <h2 className="text-lg font-bold text-slate-800 sm:text-xl">
+              Transfer RM Leads
+            </h2>
+            <p className="mt-1 text-xs text-slate-500 sm:text-sm">
+              Move all leads/applications owned by one RM to another active RM.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={submitting}
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-600 hover:bg-slate-200"
+          >
+            <FaTimes />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4 p-5 sm:p-6">
+          <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+            <span>From RM (Outgoing / Inactive) *</span>
+            <select
+              value={fromRmId}
+              onChange={(e) => {
+                setFromRmId(e.target.value);
+                setError("");
+              }}
+              className={inputClasses}
+            >
+              <option value="">Select source RM</option>
+              {rmCandidates.map((m) => (
+                <option key={m.id} value={String(m.id)}>
+                  {m.name} ({m.mobile}){!m.isActive ? " [Inactive]" : ""}
+                  {m.stateName ? ` • ${m.stateName}` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+            <span>To RM (Active Replacement) *</span>
+            <select
+              value={toRmId}
+              onChange={(e) => {
+                setToRmId(e.target.value);
+                setError("");
+              }}
+              className={inputClasses}
+            >
+              <option value="">Select target RM</option>
+              {activeRmTargets.map((m) => (
+                <option key={m.id} value={String(m.id)}>
+                  {m.name} ({m.mobile})
+                  {m.stateName ? ` • ${m.stateName}` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+            <span>Reason (Optional)</span>
+            <input
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="e.g. RM resigned / branch territory change"
+              className={inputClasses}
+            />
+          </label>
+
+          {(error || submitError) && (
+            <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-600">
+              {error || submitError}
+            </p>
+          )}
+
+          <div className="flex flex-col-reverse justify-end gap-2.5 pt-2 sm:flex-row">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={submitting}
+              className="h-11 rounded-xl border border-slate-200 bg-white px-5 text-sm font-bold text-slate-600 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="flex h-11 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 text-sm font-bold text-white hover:bg-indigo-500 disabled:opacity-60"
+            >
+              <FaExchangeAlt />
+              {submitting ? "Transferring..." : "Transfer Leads"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
 
 function normalizeUser(user) {
-  const permissions =
-    Array.isArray(user?.permissions)
-      ? user.permissions
-          .map((permission) => ({
-            id: Number(
-              permission?.id,
-            ),
-
-            code: String(
-              permission?.code || "",
-            ).trim(),
-
-            name: String(
-              permission?.name ||
-                permission?.code ||
-                "",
-            ).trim(),
-          }))
-          .filter(
-            (permission) =>
-              Number.isInteger(
-                permission.id,
-              ) &&
-              permission.id > 0 &&
-              permission.name,
-          )
-      : [];
-
   const roleName =
     user?.role?.name ||
     user?.role?.code ||
-    getRoleName(user);
+    (typeof user?.role === "string" ? user.role : null) ||
+    user?.roles?.[0]?.name ||
+    "Not Assigned";
 
   return {
-    id:
-      user?.userId ??
-      user?.id,
-
-    name:
-      user?.name || "-",
-
-    email:
-      user?.email || "-",
-
-    role:
-      roleName ||
-      "Not Assigned",
-
-    roleId:
-      Number(
-        user?.role?.id ??
-          user?.roles?.[0]?.id,
-      ) || null,
-
-    permissions,
-
-    permissionsText:
-      permissions
-        .map(
-          (permission) =>
-            permission.name,
-        )
-        .join(", "),
-
-    /*
-     * Preserve existing properties so no
-     * unrelated UI logic breaks.
-     */
-    location:
-      user?.location || "-",
-
-    dataScope:
-      user?.dataScope ||
-      "Assigned Cases",
-
-    mfa:
-      user?.mfa || "Enabled",
-
-    isActive:
-      user?.isActive ??
-      user?.active ??
-      String(
-        user?.status || "",
-      ).toUpperCase() === "ACTIVE",
-
-    status:
-      user?.status || "Active",
+    id: user?.userId ?? user?.id,
+    name: user?.name || "-",
+    mobile: user?.mobile || "-",
+    email: user?.email || "",
+    role: roleName,
+    roleId: Number(user?.role?.id ?? user?.roleId ?? user?.roles?.[0]?.id) || null,
+    roleCode: user?.role?.code ?? user?.roleCode ?? user?.roles?.[0]?.code ?? null,
+    countryId: user?.countryId ? Number(user.countryId) : null,
+    countryName: user?.countryName || "",
+    stateId: user?.stateId ? Number(user.stateId) : null,
+    stateName: user?.stateName || "",
+    reportingTo: user?.reportingTo ? Number(user.reportingTo) : null,
+    managerName: user?.managerName || "",
+    managerRoleCode: user?.managerRoleCode || "",
+    location: user?.location || "",
+    partnerId: user?.partnerId ? Number(user.partnerId) : null,
+    isActive: user?.isActive ?? String(user?.status || "").toUpperCase() === "ACTIVE",
+    isLoginLocked: Boolean(user?.isLoginLocked),
+    lockedReason: user?.lockedReason || "",
+    status: user?.status || "Active",
+    products: Array.isArray(user?.products) ? user.products : [],
+    productIds: Array.isArray(user?.productIds)
+      ? user.productIds.map(Number)
+      : Array.isArray(user?.products)
+        ? user.products.map((p) => Number(p.id))
+        : [],
   };
 }
 
 export default function UsersTab() {
-  const [users, setUsers] =
-    useState([]);
+  const [users, setUsers] = useState([]);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [apiError, setApiError] = useState("");
 
-  const [search, setSearch] =
-    useState("");
+  const [roles, setRoles] = useState([]);
+  const [rolesLoading, setRolesLoading] = useState(true);
+  const [rolesError, setRolesError] = useState("");
 
-  const [
-    showAddUser,
-    setShowAddUser,
-  ] = useState(false);
+  const [countries, setCountries] = useState([]);
+  const [countriesLoading, setCountriesLoading] = useState(true);
 
-  const [
-    submitting,
-    setSubmitting,
-  ] = useState(false);
+  const [partners, setPartners] = useState([]);
+  const [partnersLoading, setPartnersLoading] = useState(true);
 
-  const [
-    submitError,
-    setSubmitError,
-  ] = useState("");
+  const [products, setProducts] = useState([]);
+  const [productsLoading, setProductsLoading] = useState(true);
 
-  const [loading, setLoading] =
-    useState(true);
+  const [showAddUser, setShowAddUser] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
 
-  const [apiError, setApiError] =
-    useState("");
+  const [selectedUser, setSelectedUser] = useState(null);
+  const [showEditUser, setShowEditUser] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const [updateError, setUpdateError] = useState("");
 
-  const [roles, setRoles] =
-    useState([]);
+  const [showDeleteUser, setShowDeleteUser] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
-  const [
-    rolesLoading,
-    setRolesLoading,
-  ] = useState(true);
-
-  const [
-    rolesError,
-    setRolesError,
-  ] = useState("");
-
-  const [spokes, setSpokes] =
-    useState([]);
-
-  const [
-    spokesLoading,
-    setSpokesLoading,
-  ] = useState(true);
-
-  const [
-    spokesError,
-    setSpokesError,
-  ] = useState("");
-
-  const [partners, setPartners] =
-    useState([]);
-
-  const [
-    partnersLoading,
-    setPartnersLoading,
-  ] = useState(true);
-
-  const [
-    partnersError,
-    setPartnersError,
-  ] = useState("");
-
-  const [
-    selectedUser,
-    setSelectedUser,
-  ] = useState(null);
-
-  const [
-    showEditUser,
-    setShowEditUser,
-  ] = useState(false);
-
-  const [
-    showDeleteUser,
-    setShowDeleteUser,
-  ] = useState(false);
-
-  const [
-    updating,
-    setUpdating,
-  ] = useState(false);
-
-  const [
-    updateError,
-    setUpdateError,
-  ] = useState("");
-
-  const [
-    deleting,
-    setDeleting,
-  ] = useState(false);
-
-  const [
-    deleteError,
-    setDeleteError,
-  ] = useState("");
+  const [showReassignModal, setShowReassignModal] = useState(false);
+  const [reassignFromId, setReassignFromId] = useState("");
+  const [reassigning, setReassigning] = useState(false);
+  const [reassignError, setReassignError] = useState("");
+  const [showTransferLeadsModal, setShowTransferLeadsModal] = useState(false);
+  const [transferringLeads, setTransferringLeads] = useState(false);
+  const [transferLeadsError, setTransferLeadsError] = useState("");
+  const [includeInactive, setIncludeInactive] = useState(false);
+  const [togglingUserId, setTogglingUserId] = useState(null);
+  const [bannerMessage, setBannerMessage] = useState("");
 
   const loadUsers = useCallback(
     async (signal) => {
       try {
         setLoading(true);
         setApiError("");
-
-        const response =
-          await usersApi.getUsersRoleAccess({
-            signal,
-          });
-
-        const responseData =
-          response?.data?.data?.users ??
-          response?.data?.users ??
-          response?.data?.data ??
-          response?.data ??
-          [];
-
-        if (
-          !Array.isArray(responseData)
-        ) {
-          throw new Error(
-            "Invalid users response received from server.",
-          );
-        }
-
-        setUsers(
-          responseData.map(
-            normalizeUser,
-          ),
-        );
+        const response = await usersApi.getUsersRoleAccess({
+          signal,
+          params: includeInactive ? { includeInactive: "true" } : undefined,
+        });
+        const list = unwrapArray(response, ["users"]);
+        setUsers(list.map(normalizeUser));
       } catch (error) {
-        if (isCanceledRequest(error)) {
-          return;
-        }
-
-        console.error(
-          "Unable to load users:",
-          error,
-        );
-
+        if (isCanceledRequest(error)) return;
         setUsers([]);
-
-        setApiError(
-          getErrorMessage(
-            error,
-            "Unable to load users.",
-          ),
-        );
+        setApiError(getErrorMessage(error, "Unable to load users."));
       } finally {
-        if (!signal?.aborted) {
-          setLoading(false);
-        }
+        if (!signal?.aborted) setLoading(false);
       }
     },
-    [],
+    [includeInactive],
   );
 
-  const loadRoles = useCallback(
-    async (signal) => {
-      try {
-        setRolesLoading(true);
-        setRolesError("");
+  const loadRoles = useCallback(async (signal) => {
+    try {
+      setRolesLoading(true);
+      setRolesError("");
+      const response = await usersApi.getRoles({ signal });
+      const list = unwrapArray(response, ["roles"])
+        .map((role) => ({
+          id: Number(role?.id),
+          code: String(role?.code || role?.name || "").toUpperCase().replace(/\s+/g, "_"),
+          name: String(role?.name || role?.code || "").trim(),
+        }))
+        .filter((role) => Number.isInteger(role.id) && role.id > 0 && role.name);
+      setRoles(list);
+    } catch (error) {
+      if (isCanceledRequest(error)) return;
+      setRoles([]);
+      setRolesError(getErrorMessage(error, "Unable to load roles."));
+    } finally {
+      if (!signal?.aborted) setRolesLoading(false);
+    }
+  }, []);
 
-        const response =
-          await usersApi.getRoles({
-            signal,
-          });
+  const loadCountries = useCallback(async () => {
+    try {
+      setCountriesLoading(true);
+      const response = await hierarchyApi.getCountries();
+      setCountries(unwrapArray(response, ["countries"]));
+    } catch {
+      setCountries([]);
+    } finally {
+      setCountriesLoading(false);
+    }
+  }, []);
 
-        const responseData =
-          response?.data?.data?.roles ??
-          response?.data?.roles ??
-          response?.data?.data ??
-          response?.data ??
-          [];
+  const loadPartners = useCallback(async () => {
+    try {
+      setPartnersLoading(true);
+      const response = await partnerApi.getPartners();
+      const list = unwrapArray(response, ["partners"])
+        .filter((p) => String(p?.status || "").toUpperCase() === "ACTIVE")
+        .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+      setPartners(list);
+    } catch {
+      setPartners([]);
+    } finally {
+      setPartnersLoading(false);
+    }
+  }, []);
 
-        if (
-          !Array.isArray(responseData)
-        ) {
-          throw new Error(
-            "Invalid roles response received from server.",
-          );
-        }
-
-        const normalizedRoles =
-          responseData
-            .map((role) => ({
-              id: Number(role?.id),
-              name: String(
-                role?.name ||
-                  role?.roleName ||
-                  role?.code ||
-                  "",
-              ).trim(),
-            }))
-            .filter(
-              (role) =>
-                Number.isInteger(
-                  role.id,
-                ) &&
-                role.id > 0 &&
-                role.name,
-            );
-
-        setRoles(normalizedRoles);
-      } catch (error) {
-        if (isCanceledRequest(error)) {
-          return;
-        }
-
-        console.error(
-          "Unable to load roles:",
-          error,
-        );
-
-        setRoles([]);
-
-        setRolesError(
-          getErrorMessage(
-            error,
-            "Unable to load roles.",
-          ),
-        );
-      } finally {
-        if (!signal?.aborted) {
-          setRolesLoading(false);
-        }
-      }
-    },
-    [],
-  );
-
-  const loadSpokes = useCallback(
-    async () => {
-      try {
-        setSpokesLoading(true);
-        setSpokesError("");
-
-        const response =
-          await spokesApi.getSpokes();
-
-        const responseData =
-          response?.data?.data?.spokes ??
-          response?.data?.spokes ??
-          response?.data?.data ??
-          response?.data ??
-          response?.spokes ??
-          response ??
-          [];
-
-        if (!Array.isArray(responseData)) {
-          throw new Error(
-            "Invalid spokes response received from server.",
-          );
-        }
-
-        const normalizedSpokes =
-          responseData
-            .map((spoke) => ({
-              id: Number(spoke?.id),
-              name: String(
-                spoke?.name || "",
-              ).trim(),
-            }))
-            .filter(
-              (spoke) =>
-                Number.isInteger(
-                  spoke.id,
-                ) &&
-                spoke.id > 0 &&
-                spoke.name,
-            );
-
-        setSpokes(normalizedSpokes);
-      } catch (error) {
-        console.error(
-          "Unable to load spokes:",
-          error,
-        );
-
-        setSpokes([]);
-
-        setSpokesError(
-          getErrorMessage(
-            error,
-            "Unable to load spokes.",
-          ),
-        );
-      } finally {
-        setSpokesLoading(false);
-      }
-    },
-    [],
-  );
-
-  const loadPartners = useCallback(
-    async () => {
-      try {
-        setPartnersLoading(true);
-        setPartnersError("");
-
-        const response =
-          await partnerApi.getPartners();
-
-        const responseData =
-          response?.data?.data?.partners ??
-          response?.data?.partners ??
-          response?.data?.data ??
-          response?.data ??
-          response?.partners ??
-          response ??
-          [];
-
-        if (!Array.isArray(responseData)) {
-          throw new Error(
-            "Invalid partners response received from server.",
-          );
-        }
-
-        const normalizedPartners =
-          responseData
-            .map((partner) => ({
-              id: Number(partner?.id),
-              name: String(
-                partner?.name || "",
-              ).trim(),
-              code: String(
-                partner?.code || "",
-              ).trim(),
-              status: String(
-                partner?.status || "",
-              )
-                .trim()
-                .toUpperCase(),
-            }))
-            .filter(
-              (partner) =>
-                Number.isInteger(
-                  partner.id,
-                ) &&
-                partner.id > 0 &&
-                partner.name &&
-                partner.status ===
-                  "ACTIVE",
-            )
-            .sort((first, second) =>
-              first.name.localeCompare(
-                second.name,
-              ),
-            );
-
-        setPartners(
-          normalizedPartners,
-        );
-      } catch (error) {
-        console.error(
-          "Unable to load partners:",
-          error,
-        );
-
-        setPartners([]);
-
-        setPartnersError(
-          getErrorMessage(
-            error,
-            "Unable to load partners.",
-          ),
-        );
-      } finally {
-        setPartnersLoading(false);
-      }
-    },
-    [],
-  );
+  const loadProducts = useCallback(async () => {
+    try {
+      setProductsLoading(true);
+      const response = await productsApi.getProducts({ includeInactive: "false" });
+      setProducts(unwrapArray(response, ["products"]));
+    } catch {
+      setProducts([]);
+    } finally {
+      setProductsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const controller =
-      new AbortController();
-
+    const controller = new AbortController();
     loadUsers(controller.signal);
-
-    return () => {
-      controller.abort();
-    };
-  }, [loadUsers]);
-
-  useEffect(() => {
-    const controller =
-      new AbortController();
-
     loadRoles(controller.signal);
-
-    return () => {
-      controller.abort();
-    };
-  }, [loadRoles]);
-
-  useEffect(() => {
-    loadSpokes();
-  }, [loadSpokes]);
-
-  useEffect(() => {
+    loadCountries();
     loadPartners();
-  }, [loadPartners]);
+    loadProducts();
+    return () => controller.abort();
+  }, [loadUsers, loadRoles, loadCountries, loadPartners, loadProducts]);
 
   const filteredUsers = useMemo(() => {
-    const query = search
-      .trim()
-      .toLowerCase();
-
-    if (!query) {
-      return users;
-    }
-
-    return users.filter((user) =>
+    const query = search.trim().toLowerCase();
+    if (!query) return users;
+    return users.filter((u) =>
       [
-        user.name,
-        user.email,
-        user.role,
-        user.location,
-        user.dataScope,
-        user.status,
-      ].some((value) =>
-        String(value)
-          .toLowerCase()
-          .includes(query),
-      ),
+        u.name,
+        u.mobile,
+        u.email,
+        u.role,
+        u.countryName,
+        u.stateName,
+        u.managerName,
+        u.location,
+        u.status,
+        ...(u.products ?? []).map((p) => `${p.name} ${p.code}`),
+      ].some((v) => String(v || "").toLowerCase().includes(query)),
     );
   }, [search, users]);
 
-  const handleAddUser = async (
-    formData,
-  ) => {
+  const handleAddUser = async (payload) => {
     try {
       setSubmitting(true);
       setSubmitError("");
-
-      const roleId = Number(
-        formData.roleId,
-      );
-
-      const partnerId = Number(
-        formData.partnerId,
-      );
-
-      const password = String(
-        formData.password || "",
-      );
-
-      if (
-        !Number.isInteger(roleId) ||
-        roleId <= 0
-      ) {
-        throw new Error(
-          "Please select a valid role.",
-        );
-      }
-
-      if (
-        !Number.isInteger(partnerId) ||
-        partnerId <= 0
-      ) {
-        throw new Error(
-          "Please select a valid partner.",
-        );
-      }
-
-      if (password.length < 8) {
-        throw new Error(
-          "Password must contain at least 8 characters.",
-        );
-      }
-
-      const selectedRole =
-        roles.find(
-          (role) =>
-            Number(role.id) ===
-            roleId,
-        );
-
-      if (!selectedRole) {
-        throw new Error(
-          "Selected role was not found. Please reload the roles.",
-        );
-      }
-
-      const selectedPartner =
-        partners.find(
-          (partner) =>
-            Number(partner.id) ===
-            partnerId,
-        );
-
-      if (!selectedPartner) {
-        throw new Error(
-          "Selected partner was not found. Please reload the partners.",
-        );
-      }
-
-      await usersApi.createUser({
-        name: formData.name.trim(),
-        email: formData.email
-          .trim()
-          .toLowerCase(),
-        password,
-        role: selectedRole.name,
-        location:
-          formData.location.trim(),
-        partnerId,
-      });
-
+      await usersApi.createUser(payload);
       setShowAddUser(false);
-
       await loadUsers();
     } catch (error) {
-      console.error(
-        "Unable to create user:",
-        error?.response?.data ||
-          error,
-      );
-
-      setSubmitError(
-        getErrorMessage(
-          error,
-          "Unable to create user.",
-        ),
-      );
-
+      setSubmitError(getErrorMessage(error, "Unable to create user."));
       throw error;
     } finally {
       setSubmitting(false);
     }
   };
 
-
-  const handleOpenEditUser = (
-    user,
-  ) => {
-    setSelectedUser(user);
-    setUpdateError("");
-    setShowDeleteUser(false);
-    setShowEditUser(true);
-  };
-
-  const handleCloseEditUser = () => {
-    if (updating) {
-      return;
-    }
-
-    setShowEditUser(false);
-    setSelectedUser(null);
-    setUpdateError("");
-  };
-
-  const handleUpdateUser = async (
-    formData,
-  ) => {
+  const handleUpdateUser = async (payload) => {
     try {
       setUpdating(true);
       setUpdateError("");
-
-      if (!selectedUser?.id) {
-        throw new Error(
-          "Selected user was not found.",
-        );
-      }
-
-      const roleId = Number(
-        formData.roleId,
-      );
-
-      if (
-        !Number.isInteger(roleId) ||
-        roleId <= 0
-      ) {
-        throw new Error(
-          "Please select a valid role.",
-        );
-      }
-
-      await usersApi.updateUser(
-        selectedUser.id,
-        {
-          name:
-            formData.name.trim(),
-          email:
-            formData.email
-              .trim()
-              .toLowerCase(),
-          roleId,
-          location:
-            formData.location.trim(),
-        },
-      );
-
+      await usersApi.updateUser(selectedUser.id, payload);
       setShowEditUser(false);
       setSelectedUser(null);
-
       await loadUsers();
     } catch (error) {
-      console.error(
-        "Unable to update user:",
-        error?.response?.data ||
-          error,
-      );
-
-      setUpdateError(
-        getErrorMessage(
-          error,
-          "Unable to update user.",
-        ),
-      );
-
+      setUpdateError(getErrorMessage(error, "Unable to update user."));
       throw error;
     } finally {
       setUpdating(false);
     }
   };
 
-  const handleOpenDeleteUser = (
-    user,
-  ) => {
-    setSelectedUser(user);
-    setDeleteError("");
-    setShowEditUser(false);
-    setShowDeleteUser(true);
-  };
-
-  const handleCloseDeleteUser = () => {
-    if (deleting) {
-      return;
-    }
-
-    setShowDeleteUser(false);
-    setSelectedUser(null);
-    setDeleteError("");
-  };
-
   const handleDeleteUser = async () => {
     try {
       setDeleting(true);
       setDeleteError("");
-
-      if (!selectedUser?.id) {
-        throw new Error(
-          "Selected user was not found.",
-        );
-      }
-
-      await usersApi.deleteUser(
-        selectedUser.id,
-      );
-
+      setBannerMessage("");
+      await usersApi.deleteUser(selectedUser.id);
       setShowDeleteUser(false);
+      setBannerMessage(`${selectedUser.name} has been deactivated.`);
       setSelectedUser(null);
-
       await loadUsers();
     } catch (error) {
-      console.error(
-        "Unable to delete user:",
-        error?.response?.data ||
-          error,
-      );
-
-      setDeleteError(
-        getErrorMessage(
-          error,
-          "Unable to delete user.",
-        ),
-      );
+      setDeleteError(getErrorMessage(error, "Unable to deactivate user."));
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const handleToggleUserStatus = async (user, nextActive) => {
+    try {
+      setTogglingUserId(user.id);
+      setBannerMessage("");
+      await usersApi.toggleUserStatus(user.id, nextActive);
+      setBannerMessage(
+        `${user.name} has been ${nextActive ? "reactivated" : "deactivated"}.`,
+      );
+      await loadUsers();
+    } catch (error) {
+      setApiError(getErrorMessage(error, "Unable to update user status."));
+    } finally {
+      setTogglingUserId(null);
+    }
+  };
+
+  const handleReassignManager = async (payload) => {
+    try {
+      setReassigning(true);
+      setReassignError("");
+      setBannerMessage("");
+      const res = await hierarchyApi.reassignManager(payload);
+      setShowReassignModal(false);
+      setReassignFromId("");
+      setBannerMessage(res?.message || "Reporting manager reassigned successfully.");
+      await loadUsers();
+    } catch (error) {
+      setReassignError(getErrorMessage(error, "Unable to reassign manager."));
+      throw error;
+    } finally {
+      setReassigning(false);
+    }
+  };
+
+  const handleReassignLeads = async (payload) => {
+    try {
+      setTransferringLeads(true);
+      setTransferLeadsError("");
+      setBannerMessage("");
+      const res = await usersApi.reassignLeads(payload);
+      const count = res?.data?.reassignedCount ?? res?.reassignedCount ?? 0;
+      setShowTransferLeadsModal(false);
+      setBannerMessage(`Successfully transferred ${count} lead(s) to replacement RM.`);
+    } catch (error) {
+      setTransferLeadsError(getErrorMessage(error, "Unable to transfer leads."));
+      throw error;
+    } finally {
+      setTransferringLeads(false);
     }
   };
 
   return (
     <>
       <div className="min-h-full">
-        <section className="relative overflow-hidden rounded-[30px] bg-gradient-to-r from-[#2575fc] via-[#1a4cb0] to-[#6a11cb] px-6 py-10 text-white shadow-xl shadow-blue-900/10 md:px-11 md:py-11">
+        <section className="relative overflow-hidden rounded-[24px] bg-gradient-to-r from-[#2575fc] via-[#1a4cb0] to-[#6a11cb] px-5 py-7 text-white shadow-xl shadow-blue-900/10 sm:rounded-[30px] sm:px-6 sm:py-10 md:px-11 md:py-11">
           <div className="absolute -left-20 -top-36 h-[360px] w-[360px] rounded-full bg-cyan-400/30 blur-2xl" />
           <div className="absolute -bottom-32 -right-16 h-[280px] w-[280px] rounded-full bg-white/10" />
 
-          <div className="relative z-10 flex flex-col gap-7 sm:flex-row sm:items-center">
-            <div className="flex min-w-0 items-start gap-5">
-              <div className="grid h-[72px] w-[72px] shrink-0 place-items-center rounded-[22px] border border-white/30 bg-white/15 text-3xl shadow-inner backdrop-blur-md">
+          <div className="relative z-10 flex flex-col gap-5 sm:gap-7 xl:flex-row xl:items-center">
+            <div className="flex min-w-0 items-start gap-4 sm:gap-5">
+              <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl border border-white/30 bg-white/15 text-2xl shadow-inner backdrop-blur-md sm:h-[72px] sm:w-[72px] sm:rounded-[22px] sm:text-3xl">
                 <FaStar />
               </div>
 
               <div className="min-w-0">
-                <h1 className="text-3xl font-extrabold tracking-tight sm:text-4xl lg:text-[44px]">
-                  Users, Roles & Access
+                <h1 className="text-2xl font-extrabold tracking-tight sm:text-4xl lg:text-[42px]">
+                  Users, Roles &amp; Hierarchy
                 </h1>
-
-                <p className="mt-4 text-sm text-white/85 sm:text-base lg:text-lg">
-                  Role-based and
-                  attribute-based access across
-                  LSP, Spoke, Hub and NBFC
-                  functions.
+                <p className="mt-2 text-xs text-white/85 sm:mt-4 sm:text-base lg:text-lg">
+                  Manage mobile login access, optional email, geography, and reporting hierarchy.
                 </p>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setSubmitError("");
-                setShowAddUser(true);
-              }}
-              className="relative z-10 flex h-14 shrink-0 items-center justify-center gap-2 rounded-2xl border border-white/20 bg-white/15 px-7 text-base font-bold text-white shadow-lg backdrop-blur-md transition hover:-translate-y-0.5 hover:bg-white/25 sm:ml-auto"
-            >
-              <FaPlus />
-              Add User
-            </button>
+            <div className="grid grid-cols-1 gap-2.5 sm:flex sm:flex-wrap sm:gap-3 xl:ml-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setTransferLeadsError("");
+                  setShowTransferLeadsModal(true);
+                }}
+                className="relative z-10 flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 text-sm font-bold text-white shadow-lg backdrop-blur-md transition hover:-translate-y-0.5 hover:bg-white/20 sm:h-12 sm:rounded-2xl sm:px-5"
+              >
+                <FaExchangeAlt />
+                Transfer RM Leads
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setReassignError("");
+                  setReassignFromId("");
+                  setShowReassignModal(true);
+                }}
+                className="relative z-10 flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 text-sm font-bold text-white shadow-lg backdrop-blur-md transition hover:-translate-y-0.5 hover:bg-white/20 sm:h-12 sm:rounded-2xl sm:px-5"
+              >
+                <FaExchangeAlt />
+                Replace Manager
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSubmitError("");
+                  setShowAddUser(true);
+                }}
+                className="relative z-10 flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/20 px-5 text-sm font-bold text-white shadow-lg backdrop-blur-md transition hover:-translate-y-0.5 hover:bg-white/30 sm:h-12 sm:rounded-2xl sm:px-6 sm:text-base"
+              >
+                <FaPlus />
+                Add User
+              </button>
+            </div>
           </div>
         </section>
 
-        {/* Existing users section */}
+        {bannerMessage && (
+          <div className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-3.5 text-sm font-semibold text-emerald-700">
+            {bannerMessage}
+          </div>
+        )}
+
         <section className="mt-7 rounded-[28px] border border-indigo-200/70 bg-white p-4 shadow-[0_20px_55px_rgba(35,52,95,0.09)] sm:p-7">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
-              <h2 className="text-lg font-bold text-slate-800">
-                System users
-              </h2>
-
+              <h2 className="text-lg font-bold text-slate-800">System users</h2>
               <p className="mt-1 text-sm text-slate-500">
-                {filteredUsers.length} users
-                available
+                {filteredUsers.length} users available
               </p>
             </div>
 
-            <label className="flex h-11 w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 shadow-sm focus-within:border-indigo-400 focus-within:ring-4 focus-within:ring-indigo-100 lg:max-w-sm">
-              <FaSearch className="shrink-0 text-slate-400" />
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center lg:justify-end">
+              <label className="flex h-11 w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 shadow-sm focus-within:border-indigo-400 focus-within:ring-4 focus-within:ring-indigo-100 sm:w-72">
+                <FaSearch className="shrink-0 text-slate-400" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Search name, mobile, role, state"
+                  className="w-full border-0 bg-transparent text-sm text-slate-700 outline-none placeholder:text-slate-400"
+                />
+              </label>
 
-              <input
-                type="search"
-                value={search}
-                onChange={(event) =>
-                  setSearch(
-                    event.target.value,
-                  )
-                }
-                placeholder="Search users, roles or locations"
-                className="w-full border-0 bg-transparent text-sm text-slate-700 outline-none placeholder:text-slate-400"
-              />
-            </label>
+              <label className="flex h-11 shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100">
+                <input
+                  type="checkbox"
+                  checked={includeInactive}
+                  onChange={(e) => setIncludeInactive(e.target.checked)}
+                  className="h-4 w-4 accent-indigo-600"
+                />
+                Show Inactive
+              </label>
+            </div>
           </div>
 
-          <div className="mt-5 overflow-x-auto rounded-[22px] border border-slate-200">
-            <table className="w-full min-w-[1120px] border-separate border-spacing-0 text-left">
+          {/* Mobile-First Cards (< md) */}
+          <div className="mt-5 space-y-3 md:hidden">
+            {loading ? (
+              <div className="rounded-2xl border border-slate-200 p-8 text-center text-sm font-medium text-slate-500">
+                Loading users...
+              </div>
+            ) : apiError ? (
+              <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
+                <p className="text-sm font-semibold text-red-600">{apiError}</p>
+                <button
+                  type="button"
+                  onClick={() => loadUsers()}
+                  className="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white"
+                >
+                  Try Again
+                </button>
+              </div>
+            ) : filteredUsers.length > 0 ? (
+              filteredUsers.map((user) => {
+                const region = [user.stateName, user.countryName].filter(Boolean).join(", ");
+                return (
+                  <div
+                    key={user.id ?? user.mobile}
+                    className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-slate-800">{user.name}</p>
+                        <p className="mt-0.5 text-xs font-semibold text-indigo-600">{user.mobile}</p>
+                        {user.email && (
+                          <p className="truncate text-xs text-slate-400">{user.email}</p>
+                        )}
+                      </div>
+                      <div className="flex flex-col items-end gap-1">
+                        <StatusBadge>{user.status || "Active"}</StatusBadge>
+                        {user.isLoginLocked && (
+                          <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
+                            Locked
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 text-xs text-slate-600">
+                      <div>
+                        <span className="block text-[10px] font-bold uppercase text-slate-400">
+                          Role
+                        </span>
+                        <span className="font-semibold text-slate-700">{user.role}</span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] font-bold uppercase text-slate-400">
+                          State / Region
+                        </span>
+                        <span className="font-medium text-slate-700">{region || "-"}</span>
+                      </div>
+                      <div className="col-span-2">
+                        <span className="block text-[10px] font-bold uppercase text-slate-400">
+                          Reports To
+                        </span>
+                        <span className="font-medium text-slate-700">
+                          {user.managerName
+                            ? `${user.managerName}${user.managerRoleCode ? ` (${user.managerRoleCode.replaceAll("_", " ")})` : ""}`
+                            : "—"}
+                        </span>
+                      </div>
+                      {user.products?.length > 0 && (
+                        <div className="col-span-2">
+                          <span className="block text-[10px] font-bold uppercase text-slate-400">
+                            Assigned Products
+                          </span>
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {user.products.map((p) => (
+                              <span
+                                key={p.id}
+                                className="rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700"
+                              >
+                                {p.code || p.name}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedUser(user);
+                          setUpdateError("");
+                          setShowEditUser(true);
+                        }}
+                        className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 text-xs font-bold text-indigo-700"
+                      >
+                        <FaEdit />
+                        Edit
+                      </button>
+
+                      {user.isActive ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedUser(user);
+                            setDeleteError("");
+                            setShowDeleteUser(true);
+                          }}
+                          className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50 text-xs font-bold text-red-700"
+                        >
+                          <FaTrashAlt />
+                          Deactivate
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={togglingUserId === user.id}
+                          onClick={() => handleToggleUserStatus(user, true)}
+                          className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-bold text-emerald-700 disabled:opacity-60"
+                        >
+                          <FaUserCheck />
+                          {togglingUserId === user.id ? "Updating..." : "Reactivate"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <div className="rounded-2xl border border-slate-200 p-10 text-center text-sm font-medium text-slate-500">
+                {search ? "No users match your search." : "No users found."}
+              </div>
+            )}
+          </div>
+
+          {/* Desktop Table (>= md) */}
+          <div className="mt-5 hidden overflow-x-auto rounded-[22px] border border-slate-200 md:block">
+            <table className="w-full min-w-[1060px] border-separate border-spacing-0 text-left">
               <thead>
                 <tr className="bg-gradient-to-r from-indigo-50 to-[#f4f5ff]">
                   {[
                     "USER",
                     "ROLE",
-                    "LOCATION",
-                    "DATA SCOPE",
-                    "MFA",
+                    "COUNTRY / STATE",
+                    "REPORTS TO",
                     "STATUS",
                     "ACTIONS",
                   ].map((heading) => (
@@ -1806,10 +1637,7 @@ export default function UsersTab() {
               <tbody>
                 {loading ? (
                   <tr>
-                    <td
-                      colSpan={7}
-                      className="px-6 py-16 text-center"
-                    >
+                    <td colSpan={6} className="px-6 py-16 text-center">
                       <div className="inline-flex items-center gap-3 text-sm font-medium text-slate-500">
                         <span className="h-5 w-5 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" />
                         Loading users...
@@ -1818,138 +1646,138 @@ export default function UsersTab() {
                   </tr>
                 ) : apiError ? (
                   <tr>
-                    <td
-                      colSpan={7}
-                      className="px-6 py-14 text-center"
-                    >
-                      <p className="text-sm font-semibold text-red-600">
-                        {apiError}
-                      </p>
-
+                    <td colSpan={6} className="px-6 py-14 text-center">
+                      <p className="text-sm font-semibold text-red-600">{apiError}</p>
                       <button
                         type="button"
-                        onClick={() =>
-                          loadUsers()
-                        }
-                        className="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500"
+                        onClick={() => loadUsers()}
+                        className="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white"
                       >
                         Try Again
                       </button>
                     </td>
                   </tr>
                 ) : filteredUsers.length > 0 ? (
-                  filteredUsers.map(
-                    (user, index) => {
-                      const cellClass = `
-                        border-b border-slate-200
-                        px-5 py-4
-                        transition
-                        group-hover:bg-indigo-50/50
-                        ${
-                          index % 2 === 0
-                            ? "bg-white"
-                            : "bg-slate-50/60"
-                        }
-                      `;
+                  filteredUsers.map((user, index) => {
+                    const cellClass = `border-b border-slate-200 px-5 py-4 transition group-hover:bg-indigo-50/50 ${
+                      index % 2 === 0 ? "bg-white" : "bg-slate-50/60"
+                    }`;
+                    const region = [user.stateName, user.countryName].filter(Boolean).join(", ");
 
-                      return (
-                        <tr
-                          key={
-                            user.id ??
-                            user.email
-                          }
-                          className="group"
-                        >
-                          <td className={cellClass}>
-                            <strong className="block text-sm font-bold text-slate-700">
-                              {user.name || "-"}
-                            </strong>
+                    return (
+                      <tr key={user.id ?? user.mobile} className="group">
+                        <td className={cellClass}>
+                          <strong className="block text-sm font-bold text-slate-700">
+                            {user.name}
+                          </strong>
+                          <span className="mt-0.5 block text-xs font-semibold text-indigo-600">
+                            {user.mobile}
+                          </span>
+                          {user.email && (
+                            <span className="block text-xs text-slate-400">{user.email}</span>
+                          )}
+                        </td>
 
-                            <span className="mt-1 block text-xs text-slate-500">
-                              {user.email || "-"}
-                            </span>
-                          </td>
+                        <td className={`${cellClass} text-sm font-medium text-slate-700`}>
+                          <div>{user.role}</div>
+                          {user.products?.length > 0 && (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {user.products.map((p) => (
+                                <span
+                                  key={p.id}
+                                  className="rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700"
+                                >
+                                  {p.code || p.name}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </td>
 
-                          <td
-                            className={`${cellClass} text-sm text-slate-700`}
-                          >
-                            {user.role ||
-                              "Not Assigned"}
-                          </td>
+                        <td className={`${cellClass} text-sm text-slate-700`}>
+                          <div>{region || "-"}</div>
+                          {user.location && (
+                            <div className="text-xs text-slate-400">{user.location}</div>
+                          )}
+                        </td>
 
-                          <td
-                            className={`${cellClass} text-sm text-slate-700`}
-                          >
-                            {user.location || "-"}
-                          </td>
+                        <td className={`${cellClass} text-sm text-slate-700`}>
+                          {user.managerName ? (
+                            <div>
+                              <span className="font-semibold text-slate-700">{user.managerName}</span>
+                              {user.managerRoleCode && (
+                                <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">
+                                  {user.managerRoleCode.replaceAll("_", " ")}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
+                        </td>
 
-                          <td
-                            className={`${cellClass} text-sm text-slate-700`}
-                          >
-                            {user.dataScope ||
-                              "Assigned Cases"}
-                          </td>
-
-                          <td className={cellClass}>
-                            <StatusBadge>
-                              {user.mfa ||
-                                "Disabled"}
-                            </StatusBadge>
-                          </td>
-
-                          <td className={cellClass}>
-                            <StatusBadge>
-                              {user.status ||
-                                "Inactive"}
-                            </StatusBadge>
-                          </td>
-
-                          <td className={cellClass}>
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleOpenEditUser(
-                                    user,
-                                  )
-                                }
-                                className="grid h-9 w-9 place-items-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-600 transition hover:bg-indigo-100"
-                                title="Edit user"
-                                aria-label={`Edit ${user.name}`}
+                        <td className={cellClass}>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <StatusBadge>{user.status || "Active"}</StatusBadge>
+                            {user.isLoginLocked && (
+                              <span
+                                title={user.lockedReason || "Locked due to missed punch-out"}
+                                className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-bold text-rose-700"
                               >
-                                <FaEdit />
-                              </button>
+                                Locked
+                              </span>
+                            )}
+                          </div>
+                        </td>
 
+                        <td className={cellClass}>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedUser(user);
+                                setUpdateError("");
+                                setShowEditUser(true);
+                              }}
+                              className="grid h-9 w-9 place-items-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-600 transition hover:bg-indigo-100"
+                              title="Edit user"
+                            >
+                              <FaEdit />
+                            </button>
+
+                            {user.isActive ? (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  handleOpenDeleteUser(
-                                    user,
-                                  )
-                                }
+                                onClick={() => {
+                                  setSelectedUser(user);
+                                  setDeleteError("");
+                                  setShowDeleteUser(true);
+                                }}
                                 className="grid h-9 w-9 place-items-center rounded-lg border border-red-200 bg-red-50 text-red-600 transition hover:bg-red-100"
-                                title="Delete user"
-                                aria-label={`Delete ${user.name}`}
+                                title="Deactivate user"
                               >
                                 <FaTrashAlt />
                               </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    },
-                  )
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={togglingUserId === user.id}
+                                onClick={() => handleToggleUserStatus(user, true)}
+                                className="grid h-9 w-9 place-items-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-600 transition hover:bg-emerald-100 disabled:opacity-60"
+                                title="Reactivate user"
+                              >
+                                <FaUserCheck />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 ) : (
                   <tr>
-                    <td
-                      colSpan={7}
-                      className="px-6 py-16 text-center"
-                    >
-                      <p className="text-sm font-medium text-slate-500">
-                        {search
-                          ? "No users match your search."
-                          : "No users found in the database."}
-                      </p>
+                    <td colSpan={6} className="px-6 py-16 text-center text-sm font-medium text-slate-500">
+                      {search ? "No users match your search." : "No users found."}
                     </td>
                   </tr>
                 )}
@@ -1959,32 +1787,26 @@ export default function UsersTab() {
         </section>
 
         <section className="mt-6 grid grid-cols-1 gap-5 pb-8 lg:grid-cols-3">
-          {informationCards.map(
-            (card) => (
-              <article
-                key={card.title}
-                className="rounded-3xl border border-slate-200 bg-white p-6 shadow-[0_15px_35px_rgba(35,52,95,0.07)]"
-              >
-                <h3 className="relative pb-4 text-base font-bold text-slate-800 after:absolute after:bottom-0 after:left-0 after:h-1 after:w-10 after:rounded-full after:bg-gradient-to-r after:from-indigo-600 after:to-cyan-500">
-                  {card.title}
-                </h3>
-
-                <ul className="mt-5 list-disc space-y-2 pl-5 text-sm leading-6 text-slate-600">
-                  {card.points.map(
-                    (point) => (
-                      <li key={point}>
-                        {point}
-                      </li>
-                    ),
-                  )}
-                </ul>
-              </article>
-            ),
-          )}
+          {informationCards.map((card) => (
+            <article
+              key={card.title}
+              className="rounded-3xl border border-slate-200 bg-white p-6 shadow-[0_15px_35px_rgba(35,52,95,0.07)]"
+            >
+              <h3 className="relative pb-4 text-base font-bold text-slate-800 after:absolute after:bottom-0 after:left-0 after:h-1 after:w-10 after:rounded-full after:bg-gradient-to-r after:from-indigo-600 after:to-cyan-500">
+                {card.title}
+              </h3>
+              <ul className="mt-5 list-disc space-y-2 pl-5 text-sm leading-6 text-slate-600">
+                {card.points.map((point) => (
+                  <li key={point}>{point}</li>
+                ))}
+              </ul>
+            </article>
+          ))}
         </section>
       </div>
 
-      <AddUserModal
+      <UserFormModal
+        mode="add"
         open={showAddUser}
         onClose={() => {
           setShowAddUser(false);
@@ -1996,53 +1818,83 @@ export default function UsersTab() {
         roles={roles}
         rolesLoading={rolesLoading}
         rolesError={rolesError}
-        onRetryRoles={() =>
-          loadRoles()
-        }
-        spokes={spokes}
-        spokesLoading={spokesLoading}
-        spokesError={spokesError}
-        onRetrySpokes={() =>
-          loadSpokes()
-        }
+        onRetryRoles={() => loadRoles()}
+        countries={countries}
+        countriesLoading={countriesLoading}
         partners={partners}
-        partnersLoading={
-          partnersLoading
-        }
-        partnersError={partnersError}
-        onRetryPartners={() =>
-          loadPartners()
-        }
+        partnersLoading={partnersLoading}
+        products={products}
+        productsLoading={productsLoading}
       />
 
-      <EditUserModal
+      <UserFormModal
+        mode="edit"
         open={showEditUser}
         user={selectedUser}
-        onClose={handleCloseEditUser}
+        onClose={() => {
+          if (!updating) {
+            setShowEditUser(false);
+            setSelectedUser(null);
+            setUpdateError("");
+          }
+        }}
         onSubmit={handleUpdateUser}
-        updating={updating}
-        updateError={updateError}
+        submitting={updating}
+        submitError={updateError}
         roles={roles}
         rolesLoading={rolesLoading}
         rolesError={rolesError}
-        onRetryRoles={() =>
-          loadRoles()
-        }
-        spokes={spokes}
-        spokesLoading={spokesLoading}
-        spokesError={spokesError}
-        onRetrySpokes={() =>
-          loadSpokes()
-        }
+        onRetryRoles={() => loadRoles()}
+        countries={countries}
+        countriesLoading={countriesLoading}
+        partners={partners}
+        partnersLoading={partnersLoading}
+        products={products}
+        productsLoading={productsLoading}
       />
 
       <DeleteUserModal
         open={showDeleteUser}
         user={selectedUser}
-        onClose={handleCloseDeleteUser}
+        onClose={() => {
+          if (!deleting) {
+            setShowDeleteUser(false);
+            setSelectedUser(null);
+            setDeleteError("");
+          }
+        }}
         onConfirm={handleDeleteUser}
         deleting={deleting}
         deleteError={deleteError}
+      />
+
+      <ReassignManagerModal
+        open={showReassignModal}
+        users={users}
+        initialFromManagerId={reassignFromId}
+        onClose={() => {
+          if (!reassigning) {
+            setShowReassignModal(false);
+            setReassignError("");
+          }
+        }}
+        onSubmit={handleReassignManager}
+        submitting={reassigning}
+        submitError={reassignError}
+      />
+
+      <ReassignLeadsModal
+        open={showTransferLeadsModal}
+        users={users}
+        onClose={() => {
+          if (!transferringLeads) {
+            setShowTransferLeadsModal(false);
+            setTransferLeadsError("");
+          }
+        }}
+        onSubmit={handleReassignLeads}
+        submitting={transferringLeads}
+        submitError={transferLeadsError}
       />
     </>
   );

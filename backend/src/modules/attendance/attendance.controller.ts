@@ -4,6 +4,7 @@ import { AttendanceService } from './attendance.service';
 import { EndWorkDto } from './dto/end-work.dto';
 import { StartWorkDto } from './dto/start-work.dto';
 import { TrackLocationDto } from './dto/track-location.dto';
+import { UnlockDecisionDto } from './dto/unlock-request.dto';
 
 @Controller('attendance')
 export class AttendanceController {
@@ -59,13 +60,15 @@ export class AttendanceController {
 
   @Get('todays-map')
   async getTodaysMap(
+    @CurrentUser() user: { id: number; roles: string[] },
     @Query('date') date?: string,
   ) {
-    return this.attendanceService.getTodaysMapData(date);
+    return this.attendanceService.getTodaysMapData(date, user);
   }
 
   @Get('all')
   async getAll(
+    @CurrentUser() user: { id: number; roles: string[] },
     @Query('date') date?: string,
     @Query('month') month?: string,
     @Query('userId') userId?: string,
@@ -80,7 +83,59 @@ export class AttendanceController {
       search,
       limit: limit ? parseInt(limit, 10) : 100,
       page: page ? parseInt(page, 10) : 1,
+      actor: user,
     });
+  }
+
+  @Get('unlock-requests/pending')
+  async getPendingUnlockRequests(
+    @CurrentUser() user: { id: number; roles: string[] },
+  ) {
+    const data = await this.attendanceService.getUnlockRequestsForApprover(
+      user,
+      'PENDING',
+    );
+    return { data };
+  }
+
+  @Get('unlock-requests/history')
+  async getUnlockAuditTrail(
+    @CurrentUser() user: { id: number; roles: string[] },
+    @Query('status') status?: string,
+  ) {
+    const data = await this.attendanceService.getUnlockRequestsForApprover(
+      user,
+      status,
+    );
+    return { data };
+  }
+
+  @Post('unlock-requests/:id/approve')
+  async approveUnlockRequest(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: { id: number; roles: string[] },
+    @Body() body: UnlockDecisionDto,
+  ) {
+    return this.attendanceService.decideUnlockRequest(
+      id,
+      'APPROVED',
+      user,
+      body?.remarks,
+    );
+  }
+
+  @Post('unlock-requests/:id/reject')
+  async rejectUnlockRequest(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: { id: number; roles: string[] },
+    @Body() body: UnlockDecisionDto,
+  ) {
+    return this.attendanceService.decideUnlockRequest(
+      id,
+      'REJECTED',
+      user,
+      body?.remarks,
+    );
   }
 }
 

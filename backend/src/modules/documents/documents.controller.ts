@@ -31,6 +31,7 @@ import {
 import { PERMISSIONS } from '../../common/constants/permissions.constant';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Permissions } from '../../common/decorators/permissions.decorator';
+import { RequirePunchIn } from '../../common/decorators/require-punch-in.decorator';
 import type { Actor } from '../applications/applications.service';
 import { DocumentsService } from './documents.service';
 
@@ -59,6 +60,7 @@ export class DocumentsController {
   ) { }
 
   @Post('upload')
+  @RequirePunchIn()
   @Permissions(
     PERMISSIONS.DOCUMENT_UPLOAD,
   )
@@ -229,6 +231,7 @@ find(
 }
 
   @Delete(':id')
+  @RequirePunchIn()
   @Permissions(
     PERMISSIONS.DOCUMENT_DELETE,
   )

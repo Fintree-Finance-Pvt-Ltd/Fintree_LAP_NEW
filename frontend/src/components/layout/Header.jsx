@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useDispatch } from "react-redux";
-import { useNavigate } from "react-router-dom";
-import { FaBars } from "react-icons/fa";
+import { useNavigate, Link } from "react-router-dom";
+import { FaBars, FaKey, FaLockOpen, FaTimes } from "react-icons/fa";
 import { FiClock, FiCheckCircle, FiPlayCircle, FiStopCircle, FiLogOut } from "react-icons/fi";
 
 import { authApi } from "../../features/auth/authApi.js";
 import { clearCredentials } from "../../features/auth/authSlice.js";
+import { attendanceApi } from "../../features/attendance/attendanceApi.js";
 import { useAuth } from "../../hooks/useAuth.js";
 import { useAttendance } from "../../context/AttendanceContext.jsx";
 import { tokenManager } from "../../services/tokenManager.js";
@@ -26,15 +27,48 @@ export default function Header() {
   } = useAttendance();
 
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [pendingUnlockCount, setPendingUnlockCount] = useState(0);
 
-  const roles = user?.roles?.length ? user.roles.join(", ") : "User";
+  const [showChangePassword, setShowChangePassword] = useState(false);
+  const [pwForm, setPwForm] = useState({ currentPassword: "", newPassword: "" });
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwError, setPwError] = useState("");
+  const [pwSuccess, setPwSuccess] = useState("");
 
-  const spoke =
-    typeof user?.spoke === "object"
-      ? user?.spoke?.name || "Workspace"
-      : user?.spoke || "Workspace";
+  const roleCodes = (user?.roles ?? []).map((r) => String(r).toUpperCase());
+  const roles = roleCodes.length ? roleCodes.join(", ") : "User";
+  const isApprover = roleCodes.some((r) =>
+    ["ADMIN", "STATE_HEAD", "CLUSTER_MANAGER", "BM"].includes(r),
+  );
 
-  const initials = (user?.name || user?.email || "U")
+  useEffect(() => {
+    if (!isApprover || !user?.id) {
+      setPendingUnlockCount(0);
+      return;
+    }
+
+    let cancelled = false;
+    const loadCount = async () => {
+      try {
+        const res = await attendanceApi.getPendingUnlockRequests();
+        const list = res?.data?.data ?? res?.data ?? res ?? [];
+        if (!cancelled) {
+          setPendingUnlockCount(Array.isArray(list) ? list.length : 0);
+        }
+      } catch {
+        // ignore background poll errors
+      }
+    };
+
+    loadCount();
+    const timer = setInterval(loadCount, 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [isApprover, user?.id]);
+
+  const initials = (user?.name || user?.mobile || user?.email || "U")
     .split(" ")
     .filter(Boolean)
     .map((part) => part[0])
@@ -44,7 +78,6 @@ export default function Header() {
 
   const handleSimpleLogout = async () => {
     if (isLoggingOut) return;
-
     setIsLoggingOut(true);
 
     try {
@@ -61,14 +94,38 @@ export default function Header() {
         window.sessionStorage?.removeItem("user");
       }
 
-      navigate("/login", {
-        replace: true,
-      });
+      navigate("/login", { replace: true });
     }
   };
 
-  const onEndTimeClick = () => {
-    setShowEndModal(true);
+  const handleChangePassword = async (e) => {
+    e.preventDefault();
+    setPwError("");
+    setPwSuccess("");
+
+    if (!pwForm.currentPassword || pwForm.currentPassword.length < 8) {
+      setPwError("Enter your current password (minimum 8 characters).");
+      return;
+    }
+    if (!pwForm.newPassword || pwForm.newPassword.length < 8) {
+      setPwError("New password must be at least 8 characters.");
+      return;
+    }
+
+    try {
+      setPwBusy(true);
+      const res = await authApi.changePassword(pwForm);
+      setPwSuccess(res?.message || "Password updated successfully.");
+      setPwForm({ currentPassword: "", newPassword: "" });
+      setTimeout(() => {
+        setShowChangePassword(false);
+        setPwSuccess("");
+      }, 1200);
+    } catch (err) {
+      setPwError(err?.message || "Unable to update password.");
+    } finally {
+      setPwBusy(false);
+    }
   };
 
   const startTimeStr = attendanceRecord?.startTime
@@ -81,35 +138,40 @@ export default function Header() {
 
   return (
     <>
-      <header className="relative z-50 flex min-h-16 w-full flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white px-3 py-2 shadow-xs antialiased sm:min-h-20 sm:px-4 md:px-8">
-        <div className="flex min-w-0 shrink items-center gap-2 sm:gap-4">
+      <header className="relative z-50 flex min-h-14 w-full flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white px-4 py-2 antialiased sm:min-h-16 md:px-7">
+        <div className="flex min-w-0 shrink items-center gap-2.5 sm:gap-3">
           <button
             type="button"
             aria-label="Open menu"
-            className="rounded-lg p-2 transition-colors hover:bg-slate-50 lg:hidden"
+            className="rounded-lg p-2 text-slate-600 transition-colors hover:bg-slate-100 lg:hidden"
             onClick={() => setMobileNavOpen(true)}
           >
-            <FaBars className="text-slate-600" />
+            <FaBars />
           </button>
 
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="hidden h-5 w-1 rounded-full bg-blue-600 md:block" />
-            <div className="min-w-0">
-              <h1 className="truncate text-sm font-bold tracking-tight text-[#0f2942]">
-                <span className="sm:hidden">LAP Workspace</span>
-                <span className="hidden sm:inline">LAP Operations Workspace</span>
-              </h1>
-              <p className="mt-0.5 truncate text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                {roles.split(",")[0]} • {spoke}
-              </p>
-            </div>
+          <div className="min-w-0 lg:hidden">
+            <h1 className="truncate text-sm font-semibold tracking-tight text-slate-900">
+              Fintree LAP
+            </h1>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5 md:gap-3.5">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+          {isApprover && pendingUnlockCount > 0 && (
+            <Link
+              to="/unlock-approvals"
+              className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-100"
+              title="Pending unlock approval requests"
+            >
+              <FaLockOpen className="h-3 w-3 text-amber-600" />
+              <span>{pendingUnlockCount}</span>
+              <span className="hidden sm:inline">Unlock</span>
+            </Link>
+          )}
+
           {isWorkStarted && !isWorkEnded ? (
             <div className="flex items-center gap-2">
-              <div className="hidden items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1.5 text-xs font-semibold text-emerald-700 shadow-xs lg:flex">
+              <div className="hidden items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 lg:flex">
                 <span className="relative flex h-2 w-2">
                   <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
                   <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
@@ -120,8 +182,8 @@ export default function Header() {
 
               <button
                 type="button"
-                onClick={onEndTimeClick}
-                className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2 py-2 text-xs font-bold text-amber-800 shadow-xs transition-all hover:border-amber-400 hover:bg-amber-100 active:scale-95 sm:px-3"
+                onClick={() => setShowEndModal(true)}
+                className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-100 sm:px-3"
                 title="End Work and record today's exit time & hours"
               >
                 <FiStopCircle className="h-3.5 w-3.5 text-amber-600" />
@@ -129,7 +191,7 @@ export default function Header() {
               </button>
             </div>
           ) : isWorkEnded ? (
-            <div className="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-xs sm:flex">
+            <div className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600 sm:flex">
               <FiCheckCircle className="h-3.5 w-3.5 text-emerald-600" />
               <span>Work Ended ({attendanceRecord?.totalHours || "Logged"})</span>
             </div>
@@ -137,36 +199,47 @@ export default function Header() {
             <button
               type="button"
               onClick={() => setShowStartModal(true)}
-              className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2 py-2 text-xs font-bold text-blue-700 shadow-xs transition hover:bg-blue-100 active:scale-95 sm:px-3"
+              className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2563eb] px-3 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#1d4ed8] active:scale-95 sm:px-3.5"
             >
-              <FiPlayCircle className="h-3.5 w-3.5 text-blue-600" />
+              <FiPlayCircle className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Start Work</span>
             </button>
           )}
 
-          <div className="flex items-center gap-2 rounded-full border border-slate-100 bg-slate-50/50 p-1.5 shadow-inner sm:gap-2.5 sm:pr-3.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-xs font-bold tracking-wide text-white shadow-xs">
+          <button
+            type="button"
+            onClick={() => {
+              setPwError("");
+              setPwSuccess("");
+              setShowChangePassword(true);
+            }}
+            title="Click to change password"
+            className="flex items-center gap-2.5 rounded-lg px-1.5 py-1 transition hover:bg-slate-50 sm:px-2"
+          >
+            <div className="flex h-8 w-8 items-center justify-center rounded-full border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-600">
               {initials}
             </div>
 
-            <div className="hidden text-left xl:block">
-              <div className="text-xs font-bold text-[#0f2942]">
+            <div className="hidden text-left sm:block">
+              <div className="text-[13px] font-semibold leading-tight text-slate-900">
                 {user?.name || "User"}
               </div>
-              <div className="text-[10px] font-medium text-slate-400">{spoke}</div>
+              <div className="text-[11px] font-normal leading-tight text-slate-500">
+                {roles.split(",")[0]}
+              </div>
             </div>
-          </div>
+          </button>
 
-          <div className="hidden h-6 w-px bg-slate-200 md:block" />
+          <div className="hidden h-5 w-px bg-slate-200 md:block" />
 
           <button
             type="button"
             onClick={handleSimpleLogout}
             disabled={isLoggingOut}
-            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs font-bold text-slate-600 shadow-xs transition-all hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50 sm:px-3.5"
+            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50 sm:px-3"
             title="Sign out of your session"
           >
-            <FiLogOut className="h-3.5 w-3.5 text-slate-500 hover:text-red-600" />
+            <FiLogOut className="h-3.5 w-3.5 text-slate-500" />
             <span className="hidden sm:inline">
               {isLoggingOut ? "Signing out..." : "Logout"}
             </span>
@@ -175,6 +248,81 @@ export default function Header() {
       </header>
 
       <EndWorkLogoutModal onDirectLogout={handleSimpleLogout} />
+
+      {showChangePassword && (
+        <div className="fixed inset-0 z-[150] flex items-end justify-center bg-slate-950/60 p-3 backdrop-blur-sm sm:items-center sm:p-4">
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <FaKey className="text-indigo-600" />
+                <h3 className="text-lg font-bold text-slate-800">Change Password</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowChangePassword(false)}
+                className="grid h-8 w-8 place-items-center rounded-lg bg-slate-100 text-slate-500 hover:bg-slate-200"
+              >
+                <FaTimes />
+              </button>
+            </div>
+
+            <form onSubmit={handleChangePassword} className="space-y-4">
+              <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+                <span>Current Password</span>
+                <input
+                  type="password"
+                  value={pwForm.currentPassword}
+                  onChange={(e) =>
+                    setPwForm({ ...pwForm, currentPassword: e.target.value })
+                  }
+                  placeholder="Enter current password"
+                  className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm outline-none focus:border-indigo-500 focus:bg-white"
+                />
+              </label>
+              <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
+                <span>New Password (min 8 chars)</span>
+                <input
+                  type="password"
+                  value={pwForm.newPassword}
+                  onChange={(e) =>
+                    setPwForm({ ...pwForm, newPassword: e.target.value })
+                  }
+                  placeholder="Enter new password"
+                  className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm outline-none focus:border-indigo-500 focus:bg-white"
+                />
+              </label>
+
+              {pwError && (
+                <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-600">
+                  {pwError}
+                </p>
+              )}
+              {pwSuccess && (
+                <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
+                  {pwSuccess}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowChangePassword(false)}
+                  className="h-10 rounded-xl border border-slate-200 px-4 text-xs font-bold text-slate-600"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={pwBusy}
+                  className="h-10 rounded-xl bg-indigo-600 px-5 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-60"
+                >
+                  {pwBusy ? "Updating..." : "Update Password"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </>
   );
 }

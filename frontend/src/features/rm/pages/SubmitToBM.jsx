@@ -91,10 +91,10 @@ export default function SubmitToBM() {
       loadingText: "Submitting to BM...",
       successText: "Application submitted to BM successfully.",
       actionName: "SUBMITTED_TO_BM",
-      allowedStatuses: ["IMD_COLLECTED"],
+      allowedStatuses: ["LEAD_CREATED", "IN_PROGRESS", "BM_QUERY", "IMD_COLLECTED"],
       mutationFn: (id) => rmApi.submitToBm(id),
     };
-  }, [isBM]);
+  }, [isBM, remarks]);
 
   const applications = useQuery({
     queryKey: ["submit-applications", role],

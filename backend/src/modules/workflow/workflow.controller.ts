@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { PERMISSIONS } from '../../common/constants/permissions.constant';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Permissions } from '../../common/decorators/permissions.decorator';
+import { RequirePunchIn } from '../../common/decorators/require-punch-in.decorator';
 import type { Actor } from '../applications/applications.service';
 import { WorkflowActionDto } from './dto/workflow-action.dto';
 import { WorkflowService } from './workflow.service';
@@ -16,9 +17,9 @@ export class WorkflowController {
     private readonly service: WorkflowService,
     private readonly transitions: WorkflowTransitionService,
   ) {}
-  @Post('save-draft/:applicationId') @Permissions(PERMISSIONS.APPLICATION_UPDATE)
+  @Post('save-draft/:applicationId') @RequirePunchIn() @Permissions(PERMISSIONS.APPLICATION_UPDATE)
   saveDraft(@Param('applicationId', ParseIntPipe) applicationId: number, @Body() dto: WorkflowActionDto, @CurrentUser() user: Actor) { return this.service.saveDraft(applicationId, dto, user); }
-  @Post('submit-to-bm/:applicationId') @Permissions(PERMISSIONS.APPLICATION_TRANSITION)
+  @Post('submit-to-bm/:applicationId') @RequirePunchIn() @Permissions(PERMISSIONS.APPLICATION_TRANSITION)
   submitToBm(@Param('applicationId', ParseIntPipe) applicationId: number, @Body() dto: WorkflowActionDto, @CurrentUser() user: Actor) { return this.service.submitToBm(applicationId, dto, user); }
   @Post('send-back/:applicationId') @Permissions(PERMISSIONS.APPLICATION_TRANSITION)
   sendBack(@Param('applicationId', ParseIntPipe) applicationId: number, @Body() dto: WorkflowActionDto, @CurrentUser() user: Actor) { return this.service.sendBack(applicationId, dto, user); }
@@ -30,7 +31,7 @@ export class WorkflowController {
   approvalHistory(@Param('applicationId', ParseIntPipe) applicationId: number) {
     return this.service.findHistory(applicationId);
   }
-  @Post(':applicationId/transition') @Permissions(PERMISSIONS.APPLICATION_TRANSITION)
+  @Post(':applicationId/transition') @RequirePunchIn() @Permissions(PERMISSIONS.APPLICATION_TRANSITION)
   transition(
     @Param('applicationId', ParseIntPipe) applicationId: number,
     @Body() body: any,

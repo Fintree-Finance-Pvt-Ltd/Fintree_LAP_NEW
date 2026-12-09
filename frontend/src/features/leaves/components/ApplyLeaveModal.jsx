@@ -21,16 +21,15 @@ const LEAVE_TYPES = [
   { id: "OTHER", label: "Special Leave", description: "Bereavement or special circumstances" },
 ];
 
+const getTodayIst = () =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(
+    new Date(),
+  );
+
 export default function ApplyLeaveModal({ isOpen, onClose, onSuccess }) {
   const [leaveType, setLeaveType] = useState("CASUAL");
-  const [startDate, setStartDate] = useState(() => {
-    const today = new Date();
-    return today.toISOString().split("T")[0];
-  });
-  const [endDate, setEndDate] = useState(() => {
-    const today = new Date();
-    return today.toISOString().split("T")[0];
-  });
+  const [startDate, setStartDate] = useState(() => getTodayIst());
+  const [endDate, setEndDate] = useState(() => getTodayIst());
   const [isHalfDay, setIsHalfDay] = useState(false);
   const [halfDayType, setHalfDayType] = useState("FIRST_HALF");
   const [reason, setReason] = useState("");

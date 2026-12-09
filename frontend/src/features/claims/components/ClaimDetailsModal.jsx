@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   FiCalendar,
   FiCheck,
@@ -35,11 +35,16 @@ export default function ClaimDetailsModal({
   claim,
   onRefresh,
   isAdmin = true,
+  canManagePayment,
 }) {
+  const allowPaymentEdit =
+    canManagePayment !== undefined ? Boolean(canManagePayment) : Boolean(isAdmin);
   const [activeSubTab, setActiveSubTab] = useState("overview"); // "overview" | "receipt" | "payment"
   const [adminAction, setAdminAction] = useState(null); // 'approve' | 'reject' | null
   const [actionRemarks, setActionRemarks] = useState("");
   const [actionSubmitting, setActionSubmitting] = useState(false);
+  const [auditTrail, setAuditTrail] = useState([]);
+  const [auditLoading, setAuditLoading] = useState(false);
 
   // Payment Status Edit state
   const [isUpdatingPayment, setIsUpdatingPayment] = useState(false);
@@ -48,6 +53,32 @@ export default function ClaimDetailsModal({
     paymentDate: claim?.paymentDate || new Date().toISOString().slice(0, 10),
     paymentReference: claim?.paymentReference || "",
   });
+
+  useEffect(() => {
+    if (!isOpen || !claim?.id) {
+      setAuditTrail([]);
+      return;
+    }
+    let cancelled = false;
+    setAuditLoading(true);
+    claimsApi
+      .getClaimAuditTrail(claim.id)
+      .then((res) => {
+        if (!cancelled) {
+          const rows = res?.data?.data ?? res?.data ?? [];
+          setAuditTrail(Array.isArray(rows) ? rows : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAuditTrail([]);
+      })
+      .finally(() => {
+        if (!cancelled) setAuditLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, claim?.id]);
 
   if (!isOpen || !claim) return null;
 
@@ -199,7 +230,7 @@ export default function ClaimDetailsModal({
             </button>
           )}
 
-          {isAdmin && (
+          {allowPaymentEdit && (
             <button
               type="button"
               onClick={() => setActiveSubTab("payment")}
@@ -234,10 +265,15 @@ export default function ClaimDetailsModal({
                       <h4 className="text-sm font-bold text-slate-900">
                         {claim.user?.name || "Employee"}
                       </h4>
-                      <p className="text-xs text-slate-500 flex items-center gap-1">
-                        <FiMail className="h-3 w-3" />
-                        {claim.user?.email || "—"}
+                      <p className="text-xs text-slate-600 font-semibold">
+                        {claim.user?.mobile || "—"}
                       </p>
+                      {claim.user?.email && (
+                        <p className="text-xs text-slate-500 flex items-center gap-1">
+                          <FiMail className="h-3 w-3" />
+                          {claim.user.email}
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -356,11 +392,70 @@ export default function ClaimDetailsModal({
                     <strong>
                       {claim.status === "REJECTED"
                         ? "Rejection Reason:"
-                        : "Admin Remarks:"}
+                        : "Approval Remarks:"}
                     </strong>{" "}
                     {claim.adminRemarks}
                   </div>
                 )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-600 pt-1">
+                  {claim.approvedAt && (
+                    <div className="rounded-xl bg-emerald-50/60 border border-emerald-100 px-3 py-2">
+                      <span className="font-bold text-emerald-800">Approved By: </span>
+                      <span>{claim.approver?.name || `User #${claim.approvedBy}`}</span>
+                      <div className="text-[11px] text-emerald-700/80">
+                        {new Date(claim.approvedAt).toLocaleString()}
+                      </div>
+                    </div>
+                  )}
+                  {claim.rejectedAt && (
+                    <div className="rounded-xl bg-rose-50/60 border border-rose-100 px-3 py-2">
+                      <span className="font-bold text-rose-800">Rejected By: </span>
+                      <span>{claim.rejector?.name || `User #${claim.rejectedBy}`}</span>
+                      <div className="text-[11px] text-rose-700/80">
+                        {new Date(claim.rejectedAt).toLocaleString()}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-2 border-t border-slate-100">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-2">
+                    Action History
+                  </span>
+                  {auditLoading ? (
+                    <p className="text-xs text-slate-400">Loading audit trail...</p>
+                  ) : auditTrail.length === 0 ? (
+                    <p className="text-xs text-slate-400">No audit events recorded yet.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {auditTrail.map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 rounded-xl bg-slate-50 border border-slate-100 px-3 py-2 text-xs"
+                        >
+                          <div>
+                            <span className="font-bold text-slate-800">
+                              {String(entry.action || "").replaceAll("_", " ")}
+                            </span>
+                            <span className="text-slate-500">
+                              {" "}by {entry.actorName || `User #${entry.createdBy || "-"}`}
+                              {entry.actorMobile ? ` (${entry.actorMobile})` : ""}
+                            </span>
+                            {entry.snapshot?.adminRemarks && (
+                              <span className="block text-[11px] text-slate-500">
+                                Note: {entry.snapshot.adminRemarks}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-slate-400 shrink-0">
+                            {new Date(entry.createdAt).toLocaleString()}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -425,7 +520,7 @@ export default function ClaimDetailsModal({
             </div>
           )}
 
-          {activeSubTab === "payment" && isAdmin && (
+          {activeSubTab === "payment" && allowPaymentEdit && (
             <form onSubmit={handleSavePaymentStatus} className="space-y-4 max-w-md mx-auto">
               <div className="rounded-2xl border border-slate-200/80 bg-slate-50/50 p-4 space-y-3">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
@@ -447,7 +542,7 @@ export default function ClaimDetailsModal({
                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-800 focus:border-blue-500 focus:outline-hidden cursor-pointer"
                   >
                     <option value="UNPAID">UNPAID (Pending)</option>
-                    <option value="IN_PROCESS">IN_PROCESS (Bank Transfer Queued)</option>
+                    <option value="PROCESSING">PROCESSING (Bank Transfer Queued)</option>
                     <option value="PAID">PAID (Disbursed to Employee)</option>
                   </select>
                 </div>

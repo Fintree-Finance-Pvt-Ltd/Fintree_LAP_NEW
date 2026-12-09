@@ -1,17 +1,29 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
+  UnauthorizedException,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Cron } from "@nestjs/schedule";
-import { Repository } from "typeorm";
+import { DataSource, In, Repository } from "typeorm";
+import { RoleCode } from "../../common/enums/role.enum";
+import { verifyPassword } from "../../common/utils/hash.util";
+import { AuditLog } from "../audit/entities/audit-log.entity";
+import { HierarchyService } from "../hierarchy/hierarchy.service";
+import { User } from "../users/entities/user.entity";
+import { normalizeMobileNumber } from "../users/users.service";
 import { EndWorkDto } from "./dto/end-work.dto";
 import { StartWorkDto } from "./dto/start-work.dto";
 import { TrackLocationDto } from "./dto/track-location.dto";
 import { LapAttendance } from "./entities/lap-attendance.entity";
 import { LapAttendanceLocation } from "./entities/lap-attendance-location.entity";
+import {
+  UnlockRequestStatus,
+  UserUnlockRequest,
+} from "./entities/user-unlock-request.entity";
 
 @Injectable()
 export class AttendanceService {
@@ -23,6 +35,14 @@ export class AttendanceService {
     private readonly attendanceRepo: Repository<LapAttendance>,
     @InjectRepository(LapAttendanceLocation)
     private readonly locationRepo: Repository<LapAttendanceLocation>,
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
+    @InjectRepository(UserUnlockRequest)
+    private readonly unlockRequestRepo: Repository<UserUnlockRequest>,
+    @InjectRepository(AuditLog)
+    private readonly auditLogRepo: Repository<AuditLog>,
+    private readonly hierarchyService: HierarchyService,
+    private readonly dataSource: DataSource,
   ) {}
 
   private cleanLocationName(name?: string | null): string {
@@ -256,6 +276,8 @@ export class AttendanceService {
 
     const saved = await this.attendanceRepo.save(record);
 
+    await this.lockUserForMissedPunchOut(saved);
+
     // Save final location breadcrumb if coordinates exist
     if (endLat && endLng) {
       try {
@@ -309,6 +331,7 @@ export class AttendanceService {
   }
 
   async getTodayStatus(userId: number) {
+    const lockState = await this.checkAndEnforceMissedPunchOutLock(userId);
     const todayStr = this.getTodayDateString();
     let record = await this.attendanceRepo.findOne({
       where: { userId, date: todayStr },
@@ -334,6 +357,8 @@ export class AttendanceService {
       return {
         isWorkStarted: false,
         isWorkEnded: false,
+        isLoginLocked: Boolean(lockState.locked),
+        lockState,
         date: todayStr,
         serverTime: now.toISOString(),
         isAfter8AM,
@@ -353,6 +378,8 @@ export class AttendanceService {
     return {
       isWorkStarted,
       isWorkEnded,
+      isLoginLocked: Boolean(lockState.locked),
+      lockState,
       date: todayStr,
       serverTime: now.toISOString(),
       isAfter8AM,
@@ -548,18 +575,44 @@ export class AttendanceService {
 
     await this.attendanceRepo.save(attendance);
 
-    const locationPoint = this.locationRepo.create({
-      attendanceId: attendance.id,
-      userId,
-      latitude: lat,
-      longitude: lng,
-      accuracy: dto.accuracy ?? null,
-      speed: dto.speed ?? null,
-      heading: dto.heading ?? null,
-      locationName: locName || attendance.currentLocation || null,
-      recordedAt: now,
+    // Avoid flooding LapAttendanceLocation with identical stationary pings.
+    // Still update attendance.lastTrackedAt above for live heartbeat, but only insert
+    // a new breadcrumb when the user moves >= 15m or >= 15 mins have passed.
+    const lastSavedPoint = await this.locationRepo.findOne({
+      where: { attendanceId: attendance.id },
+      order: { recordedAt: "DESC" },
     });
-    await this.locationRepo.save(locationPoint);
+
+    let shouldInsertPoint = !lastSavedPoint;
+    if (lastSavedPoint) {
+      const distFromLastSaved = this.calculateDistanceKm(
+        Number(lastSavedPoint.latitude),
+        Number(lastSavedPoint.longitude),
+        lat,
+        lng,
+      );
+      const elapsedMs =
+        now.getTime() - new Date(lastSavedPoint.recordedAt).getTime();
+
+      if (distFromLastSaved >= 0.015 || elapsedMs >= 15 * 60 * 1000) {
+        shouldInsertPoint = true;
+      }
+    }
+
+    if (shouldInsertPoint) {
+      const locationPoint = this.locationRepo.create({
+        attendanceId: attendance.id,
+        userId,
+        latitude: lat,
+        longitude: lng,
+        accuracy: dto.accuracy ?? null,
+        speed: dto.speed ?? null,
+        heading: dto.heading ?? null,
+        locationName: locName || attendance.currentLocation || null,
+        recordedAt: now,
+      });
+      await this.locationRepo.save(locationPoint);
+    }
 
     return {
       message: "Location tracked successfully",
@@ -866,6 +919,7 @@ export class AttendanceService {
     status?: string;
     limit?: number;
     page?: number;
+    actor?: { id: number; roles?: string[] };
   }) {
     const limit = options?.limit ?? 100;
     const page = options?.page ?? 1;
@@ -878,6 +932,16 @@ export class AttendanceService {
       .addOrderBy("att.startTime", "DESC")
       .take(limit)
       .skip(skip);
+
+    const actorRoles = (options?.actor?.roles ?? []).map((r) => String(r).toUpperCase());
+    const isAdmin = !options?.actor?.id || actorRoles.includes(RoleCode.ADMIN);
+    if (!isAdmin) {
+      const teamIds = await this.hierarchyService.getSubordinateIds(
+        Number(options!.actor!.id),
+        true,
+      );
+      qb.andWhere("att.userId IN (:...teamIds)", { teamIds });
+    }
 
     if (options?.userId) {
       qb.andWhere("att.userId = :userId", { userId: options.userId });
@@ -914,7 +978,7 @@ export class AttendanceService {
 
     if (options?.search) {
       qb.andWhere(
-        "(user.name LIKE :search OR user.email LIKE :search OR att.startLocation LIKE :search OR att.endLocation LIKE :search)",
+        "(user.name LIKE :search OR user.mobile LIKE :search OR user.email LIKE :search OR att.startLocation LIKE :search OR att.endLocation LIKE :search)",
         {
           search: `%${options.search}%`,
         },
@@ -937,17 +1001,31 @@ export class AttendanceService {
     };
   }
 
-  async getTodaysMapData(date?: string) {
+  async getTodaysMapData(
+    date?: string,
+    actor?: { id: number; roles?: string[] },
+  ) {
     const targetDate = date || this.getTodayDateString();
 
-    const attendances = await this.attendanceRepo
+    const qb = this.attendanceRepo
       .createQueryBuilder("att")
       .leftJoinAndSelect("att.user", "user")
       .leftJoinAndSelect("att.locations", "loc")
       .where("att.date = :targetDate", { targetDate })
       .orderBy("att.startTime", "DESC")
-      .addOrderBy("loc.recordedAt", "ASC")
-      .getMany();
+      .addOrderBy("loc.recordedAt", "ASC");
+
+    const actorRoles = (actor?.roles ?? []).map((r) => String(r).toUpperCase());
+    const isAdmin = !actor?.id || actorRoles.includes(RoleCode.ADMIN);
+    if (!isAdmin) {
+      const teamIds = await this.hierarchyService.getSubordinateIds(
+        Number(actor!.id),
+        true,
+      );
+      qb.andWhere("att.userId IN (:...teamIds)", { teamIds });
+    }
+
+    const attendances = await qb.getMany();
 
     const cleanedRecords = attendances.map((item) => {
       const cleaned = this.cleanAndRecalculateRecord(item);
@@ -1069,5 +1147,448 @@ export class AttendanceService {
       },
       data: cleanedRecords,
     };
+  }
+
+  private async lockUserForMissedPunchOut(record: LapAttendance) {
+    const todayStr = this.getTodayDateString();
+    // Lock applies for missed punch-outs on previous days (or when 10 PM auto-end runs for same day so next day login is locked)
+    const user = await this.userRepo.findOne({
+      where: { id: Number(record.userId) },
+      relations: ["roles"],
+    });
+    if (!user) return;
+
+    const isAdmin = user.roles?.some((r) => r.code === RoleCode.ADMIN);
+    if (isAdmin) return;
+    if (record.lockResolved) return;
+
+    const missedDate = record.date || todayStr;
+    user.isLoginLocked = true;
+    user.lockedReason = `Missed punch-out (End Work) on ${missedDate}`;
+    user.lockedAt = new Date();
+    user.lockedAttendanceId = Number(record.id);
+    await this.userRepo.save(user);
+
+    await this.auditLogRepo.save(
+      this.auditLogRepo.create({
+        action: "ACCOUNT_LOCKED_MISSED_PUNCH_OUT",
+        entityName: "users",
+        entityId: Number(user.id),
+        createdBy: Number(user.id),
+        snapshot: {
+          userId: Number(user.id),
+          userName: user.name,
+          mobile: user.mobile,
+          attendanceId: Number(record.id),
+          missedDate,
+          lockedAt: user.lockedAt,
+        },
+      }),
+    );
+  }
+
+  async checkAndEnforceMissedPunchOutLock(userId: number) {
+    const todayStr = this.getTodayDateString();
+    const user = await this.userRepo.findOne({
+      where: { id: Number(userId) },
+      relations: ["roles", "manager", "manager.roles"],
+    });
+
+    if (!user) {
+      throw new NotFoundException("User not found.");
+    }
+
+    const isAdmin = user.roles?.some((r) => r.code === RoleCode.ADMIN);
+    if (!isAdmin) {
+      const unresolvedPastRecords = await this.attendanceRepo
+        .createQueryBuilder("att")
+        .where("att.userId = :userId", { userId: Number(userId) })
+        .andWhere("att.date < :todayStr", { todayStr })
+        .andWhere("att.lockResolved = :resolved", { resolved: false })
+        .andWhere("att.status IN (:...statuses)", {
+          statuses: ["IN_PROGRESS", "AUTO_END_WORK", "auto_end_work", "AUTO_ENDED"],
+        })
+        .orderBy("att.date", "DESC")
+        .getMany();
+
+      if (unresolvedPastRecords.length > 0) {
+        const latestMissed = unresolvedPastRecords[0];
+        if (latestMissed.status === "IN_PROGRESS") {
+          await this.autoCloseSingleRecord(latestMissed);
+        } else if (!user.isLoginLocked) {
+          await this.lockUserForMissedPunchOut(latestMissed);
+        }
+      }
+    }
+
+    const refreshed = await this.userRepo.findOne({
+      where: { id: Number(userId) },
+      relations: ["roles", "manager", "manager.roles"],
+    });
+
+    if (!refreshed?.isLoginLocked || isAdmin) {
+      return { locked: false };
+    }
+
+    const pendingRequest = await this.unlockRequestRepo.findOne({
+      where: {
+        userId: Number(refreshed.id),
+        status: UnlockRequestStatus.PENDING,
+      },
+      relations: ["approver", "approver.roles"],
+      order: { id: "DESC" },
+    });
+
+    const missedAttendance = refreshed.lockedAttendanceId
+      ? await this.attendanceRepo.findOne({
+          where: { id: Number(refreshed.lockedAttendanceId) },
+        })
+      : null;
+
+    const missedDate =
+      missedAttendance?.date ||
+      pendingRequest?.missedDate ||
+      this.getTodayDateString();
+
+    return {
+      locked: true,
+      lockedReason:
+        refreshed.lockedReason ||
+        `Missed punch-out (End Work) on ${missedDate}`,
+      missedDate,
+      reportingManager: refreshed.manager
+        ? {
+            id: Number(refreshed.manager.id),
+            name: refreshed.manager.name,
+            roleCode: refreshed.manager.roles?.[0]?.code ?? null,
+            roleName: refreshed.manager.roles?.[0]?.name ?? null,
+          }
+        : null,
+      pendingRequest: pendingRequest
+        ? {
+            id: Number(pendingRequest.id),
+            status: pendingRequest.status,
+            missedDate: pendingRequest.missedDate,
+            approverName: pendingRequest.approver?.name ?? "Reporting Manager / Admin",
+            createdAt: pendingRequest.createdAt,
+          }
+        : null,
+    };
+  }
+
+  async submitUnlockRequest(payload: {
+    mobile: string;
+    password: string;
+    reason?: string;
+  }) {
+    const mobile = normalizeMobileNumber(payload.mobile);
+    const user = await this.userRepo.findOne({
+      where: { mobile },
+      relations: ["roles", "manager", "manager.roles"],
+    });
+
+    if (
+      !user ||
+      !user.isActive ||
+      !(await verifyPassword(payload.password, user.passwordHash))
+    ) {
+      throw new UnauthorizedException("Invalid mobile number or password.");
+    }
+
+    const lockInfo = await this.checkAndEnforceMissedPunchOutLock(Number(user.id));
+    if (!lockInfo.locked) {
+      return {
+        locked: false,
+        message: "Your account is not locked. You can sign in normally.",
+      };
+    }
+
+    if (lockInfo.pendingRequest) {
+      return {
+        locked: true,
+        alreadySubmitted: true,
+        message: `Unlock approval request is already pending with ${lockInfo.pendingRequest.approverName}.`,
+        request: lockInfo.pendingRequest,
+      };
+    }
+
+    let approverId: number | null = null;
+    let approverName = "Admin";
+
+    if (user.reportingTo) {
+      const manager = await this.userRepo.findOne({
+        where: { id: Number(user.reportingTo), isActive: true },
+      });
+      if (manager) {
+        approverId = Number(manager.id);
+        approverName = manager.name;
+      }
+    }
+
+    if (!approverId) {
+      const adminUser = await this.userRepo
+        .createQueryBuilder("u")
+        .innerJoin("u.roles", "r")
+        .where("u.isActive = :active", { active: true })
+        .andWhere("r.code = :code", { code: RoleCode.ADMIN })
+        .orderBy("u.id", "ASC")
+        .getOne();
+
+      if (adminUser) {
+        approverId = Number(adminUser.id);
+        approverName = adminUser.name;
+      }
+    }
+
+    const request = await this.unlockRequestRepo.save(
+      this.unlockRequestRepo.create({
+        userId: Number(user.id),
+        attendanceId: user.lockedAttendanceId ? Number(user.lockedAttendanceId) : null,
+        missedDate: lockInfo.missedDate || this.getTodayDateString(),
+        approverId,
+        status: UnlockRequestStatus.PENDING,
+        requestReason: payload.reason?.trim() || "Forgot to punch out on time",
+      }),
+    );
+
+    await this.auditLogRepo.save(
+      this.auditLogRepo.create({
+        action: "UNLOCK_REQUEST_SUBMITTED",
+        entityName: "user_unlock_requests",
+        entityId: Number(request.id),
+        createdBy: Number(user.id),
+        snapshot: {
+          requestId: Number(request.id),
+          userId: Number(user.id),
+          userName: user.name,
+          mobile: user.mobile,
+          missedDate: request.missedDate,
+          approverId,
+          approverName,
+          reason: request.requestReason,
+        },
+      }),
+    );
+
+    return {
+      locked: true,
+      message: `Unlock approval request sent to ${approverName}.`,
+      request: {
+        id: Number(request.id),
+        status: request.status,
+        missedDate: request.missedDate,
+        approverName,
+        createdAt: request.createdAt,
+      },
+    };
+  }
+
+  async getUnlockRequestsForApprover(
+    actor: { id: number; roles?: string[] },
+    statusFilter?: string,
+  ) {
+    const actorId = Number(actor?.id);
+    const roles = (actor?.roles ?? []).map((r) => String(r).toUpperCase());
+    const isAdmin = roles.includes(RoleCode.ADMIN);
+
+    const qb = this.unlockRequestRepo
+      .createQueryBuilder("req")
+      .leftJoinAndSelect("req.user", "user")
+      .leftJoinAndSelect("user.roles", "userRole")
+      .leftJoinAndSelect("user.state", "userState")
+      .leftJoinAndSelect("req.approver", "approver")
+      .leftJoinAndSelect("approver.roles", "approverRole")
+      .leftJoinAndSelect("req.approvedByUser", "approvedByUser")
+      .leftJoinAndSelect("approvedByUser.roles", "approvedByRole")
+      .orderBy("req.createdAt", "DESC");
+
+    if (statusFilter) {
+      qb.andWhere("req.status = :status", {
+        status: String(statusFilter).toUpperCase(),
+      });
+    }
+
+    if (!isAdmin) {
+      const subordinateIds = await this.hierarchyService.getSubordinateIds(actorId, false);
+      if (subordinateIds.length > 0) {
+        qb.andWhere(
+          "(req.approverId = :actorId OR req.approvedBy = :actorId OR req.userId IN (:...subordinateIds))",
+          { actorId, subordinateIds },
+        );
+      } else {
+        qb.andWhere("(req.approverId = :actorId OR req.approvedBy = :actorId)", {
+          actorId,
+        });
+      }
+    }
+
+    const list = await qb.getMany();
+    return list.map((req) => ({
+      id: Number(req.id),
+      userId: Number(req.userId),
+      userName: req.user?.name ?? "-",
+      userMobile: req.user?.mobile ?? "-",
+      userRole: req.user?.roles?.[0]?.name ?? req.user?.roles?.[0]?.code ?? "-",
+      userState: req.user?.state?.name ?? null,
+      attendanceId: req.attendanceId ? Number(req.attendanceId) : null,
+      missedDate: req.missedDate,
+      status: req.status,
+      requestReason: req.requestReason ?? null,
+      approverId: req.approverId ? Number(req.approverId) : null,
+      approverName: req.approver?.name ?? null,
+      approverRole: req.approver?.roles?.[0]?.name ?? null,
+      approvedBy: req.approvedBy ? Number(req.approvedBy) : null,
+      approvedByName: req.approvedByUser?.name ?? null,
+      approvedByRole: req.approvedByUser?.roles?.[0]?.name ?? null,
+      approvedAt: req.approvedAt ?? null,
+      approvalRemarks: req.approvalRemarks ?? null,
+      createdAt: req.createdAt,
+    }));
+  }
+
+  async decideUnlockRequest(
+    requestId: number,
+    decision: "APPROVED" | "REJECTED",
+    actor: { id: number; roles?: string[] },
+    remarks?: string,
+  ) {
+    const actorId = Number(actor?.id);
+    const roles = (actor?.roles ?? []).map((r) => String(r).toUpperCase());
+    const isAdmin = roles.includes(RoleCode.ADMIN);
+
+    return this.dataSource.transaction(async (manager) => {
+      const reqRepo = manager.getRepository(UserUnlockRequest);
+      const userRepo = manager.getRepository(User);
+      const attRepo = manager.getRepository(LapAttendance);
+      const auditRepo = manager.getRepository(AuditLog);
+
+      const request = await reqRepo.findOne({
+        where: { id: requestId },
+        relations: ["user", "user.roles"],
+        lock: { mode: "pessimistic_write" },
+      });
+
+      if (!request) {
+        throw new NotFoundException("Unlock request not found.");
+      }
+
+      if (request.status !== UnlockRequestStatus.PENDING) {
+        throw new BadRequestException(
+          `Unlock request is already ${request.status.toLowerCase()}.`,
+        );
+      }
+
+      if (Number(request.userId) === actorId) {
+        throw new ForbiddenException("You cannot approve your own unlock request.");
+      }
+
+      if (!isAdmin && Number(request.approverId) !== actorId) {
+        const subtree = await this.hierarchyService.getSubordinateIds(actorId, false);
+        if (!subtree.includes(Number(request.userId))) {
+          throw new ForbiddenException(
+            "Only the reporting manager or Admin can approve/reject this request.",
+          );
+        }
+      }
+
+      const approverUser = await userRepo.findOne({
+        where: { id: actorId },
+        relations: ["roles"],
+      });
+
+      const now = new Date();
+      request.status =
+        decision === "APPROVED"
+          ? UnlockRequestStatus.APPROVED
+          : UnlockRequestStatus.REJECTED;
+      request.approvedBy = actorId;
+      request.approvedAt = now;
+      request.approvalRemarks =
+        remarks?.trim() ||
+        (decision === "APPROVED"
+          ? "Approved by reporting authority"
+          : "Rejected by reporting authority");
+
+      await reqRepo.save(request);
+
+      if (decision === "APPROVED") {
+        const todayStr = this.getTodayDateString();
+        await attRepo
+          .createQueryBuilder()
+          .update(LapAttendance)
+          .set({ lockResolved: true })
+          .where("user_id = :userId", { userId: Number(request.userId) })
+          .andWhere("date < :todayStr", { todayStr })
+          .execute();
+
+        await userRepo.update(Number(request.userId), {
+          isLoginLocked: false,
+          lockedReason: null,
+          lockedAt: null,
+          lockedAttendanceId: null,
+        });
+      }
+
+      await auditRepo.save(
+        auditRepo.create({
+          action:
+            decision === "APPROVED" ? "UNLOCK_APPROVED" : "UNLOCK_REJECTED",
+          entityName: "users",
+          entityId: Number(request.userId),
+          createdBy: actorId,
+          snapshot: {
+            requestId: Number(request.id),
+            targetUserId: Number(request.userId),
+            targetUserName: request.user?.name ?? null,
+            targetUserMobile: request.user?.mobile ?? null,
+            targetUserRole: request.user?.roles?.[0]?.code ?? null,
+            missedDate: request.missedDate,
+            decision,
+            approvedBy: actorId,
+            approvedByName: approverUser?.name ?? null,
+            approvedByRole: approverUser?.roles?.[0]?.code ?? null,
+            approvedAt: now.toISOString(),
+            remarks: request.approvalRemarks,
+          },
+        }),
+      );
+
+      return {
+        message:
+          decision === "APPROVED"
+            ? "User unlocked successfully. They can now log in again."
+            : "Unlock request rejected.",
+        data: {
+          id: Number(request.id),
+          status: request.status,
+          approvedAt: request.approvedAt,
+          approvedByName: approverUser?.name ?? null,
+        },
+      };
+    });
+  }
+
+  async hasActivePunchInToday(userId: number) {
+    const todayStr = this.getTodayDateString();
+    const record = await this.attendanceRepo.findOne({
+      where: { userId: Number(userId), date: todayStr },
+      order: { id: "DESC" },
+    });
+
+    if (!record || !record.startTime) {
+      return { punchedIn: false, ended: false };
+    }
+
+    const ended =
+      Boolean(record.endTime) ||
+      [
+        "COMPLETED",
+        "AUTO_END_WORK",
+        "auto_end_work",
+        "AUTO_ENDED",
+        "END_WORK_HOUR",
+      ].includes(record.status);
+
+    return { punchedIn: true, ended };
   }
 }

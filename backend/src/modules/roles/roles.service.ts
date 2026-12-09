@@ -44,6 +44,7 @@ export class RolesService {
   async findAll(): Promise<
     Array<{
       id: number;
+      code: string;
       name: string;
     }>
   > {
@@ -51,6 +52,7 @@ export class RolesService {
       .createQueryBuilder('role')
       .select([
         'role.id',
+        'role.code',
         'role.name',
       ])
       .orderBy('role.name', 'ASC')
@@ -58,6 +60,7 @@ export class RolesService {
 
     return roles.map((role) => ({
       id: Number(role.id),
+      code: role.code,
       name: role.name,
     }));
   }

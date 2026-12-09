@@ -28,6 +28,10 @@ import RolesAccess from '../features/ADMIN/pages/rolesAccess.jsx';
 import Hub from "../features/Hub/pages/Hub.jsx"; //Hub
 import Spokes from "../features/Spokes/pages/Spokes.jsx"; //Spokes
 import Administration from "../features/ADMIN/pages/Administration.jsx"; //Administration
+import AuditTrailPage from "../features/ADMIN/pages/AuditTrailPage.jsx";
+import ProductsManagement from "../features/ADMIN/pages/ProductsManagement.jsx";
+import HierarchyManagement from "../features/ADMIN/pages/HierarchyManagement.jsx";
+import HierarchyManagerDashboard from "../features/ADMIN/pages/HierarchyManagerDashboard.jsx";
 import TodaysMapPage from "../features/ADMIN/pages/TodaysMapPage.jsx"; // Today's Map
 
 import PartnersManagement from "../features/Partners/pages/PartnersManagement.jsx"; //Partners
@@ -76,12 +80,14 @@ import OpsHead from '../features/Operation/pages/OpsHead.jsx';
 import LmsDashboard from "../features/lms/pages/LmsDashboard.jsx";
 import LegalApprovedCases from '../features/credit/pages/LegalApprovedCases.jsx';
 import AttendancePage from '../features/attendance/pages/AttendancePage.jsx';
+import UnlockApprovalsPage from '../features/attendance/pages/UnlockApprovalsPage.jsx';
 import LeaveManagementPage from '../features/leaves/pages/LeaveManagementPage.jsx';
 import ClaimsManagementPage from '../features/claims/pages/ClaimsManagementPage.jsx';
 
 const protectedChildren = [
   { path: '/dashboard', element: <RoleDashboardRedirect /> },
   { path: '/attendance', element: <AttendancePage /> },
+  { path: '/unlock-approvals', element: <UnlockApprovalsPage /> },
   { path: '/leave-management', element: <LeaveManagementPage /> },
   { path: '/leaves', element: <LeaveManagementPage /> },
   { path: '/claims', element: <ClaimsManagementPage /> },
@@ -95,8 +101,12 @@ const protectedChildren = [
   { path: '/rmDashboard', element: <RMDashboard /> },
   { path: '/adminDashboard', element: <AdminDashboard /> },
   { path: "/admin/partners", element: <PartnersManagement /> },
+  { path: "/admin/products", element: <ProductsManagement /> },
   { path: "/admin/hub", element: <Hub /> },
   { path: "/admin/spokes", element: <Spokes /> },
+  { path: "/admin/hierarchy", element: <HierarchyManagement /> },
+  { path: "/manager-dashboard", element: <HierarchyManagerDashboard /> },
+  { path: "/audit", element: <AuditTrailPage /> },
   { path: "/admin/administration", element: <Administration /> },
   { path: "/admin/todays-map", element: <TodaysMapPage /> },
   { path: "/todays-map", element: <TodaysMapPage /> },
@@ -216,8 +226,7 @@ const protectedChildren = [
     '/organization',
     '/product-policy',
     '/integrations',
-    '/reports',
-    '/audit'
+    '/reports'
   ].map((path) => ({ path, element: <PlaceholderPage /> }))
 ];
 

@@ -9,10 +9,30 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: config.get<string>('JWT_ACCESS_SECRET') ?? 'replace_with_access_secret'
+      secretOrKey:
+        config.get<string>('JWT_ACCESS_SECRET') ?? 'replace_with_access_secret',
     });
   }
-  validate(payload: { sub: number; email: string; roles: string[]; permissions: string[] }) {
-    return { id: payload.sub, email: payload.email, roles: payload.roles, permissions: payload.permissions };
+
+  validate(payload: {
+    sub: number;
+    mobile?: string;
+    email?: string | null;
+    roles: string[];
+    permissions: string[];
+    countryId?: number | null;
+    stateId?: number | null;
+    reportingTo?: number | null;
+  }) {
+    return {
+      id: Number(payload.sub),
+      mobile: payload.mobile,
+      email: payload.email ?? null,
+      roles: payload.roles ?? [],
+      permissions: payload.permissions ?? [],
+      countryId: payload.countryId ?? null,
+      stateId: payload.stateId ?? null,
+      reportingTo: payload.reportingTo ?? null,
+    };
   }
 }

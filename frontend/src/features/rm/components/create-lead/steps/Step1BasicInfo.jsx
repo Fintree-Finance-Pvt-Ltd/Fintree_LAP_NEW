@@ -3,20 +3,81 @@ import { Section, Field, PhoneField, Select, getStepIcon } from "../ui/CreateLea
 export default function Step1BasicInfo({
   formData,
   handleInputChange,
+  myProducts = [],
+  myProductsLoading = false,
+  existingProduct = null,
   isApplicantPhotoUploaded,
   handleViewApplicantPhoto,
   customerPhotoFile,
   handleCustomerPhotoChange,
   uploadCustomerPhotoMutation,
 }) {
+  const productOptions = [...myProducts];
+  if (
+    existingProduct?.id &&
+    !productOptions.some((p) => Number(p.id) === Number(existingProduct.id))
+  ) {
+    productOptions.push(existingProduct);
+  }
+
   return (
     <div className="space-y-6">
       {/* 1. Basic Information */}
       <Section
         icon={getStepIcon(1, "h-5 w-5")}
         title="Basic Information"
-        subtitle="Primary applicant entity & demographic profile"
+        subtitle="Primary applicant entity, product & demographic profile"
       >
+        <Field
+          containerClassName="md:col-span-1"
+          label={
+            <>
+              Loan Product
+              <span className="text-red-600 font-bold"> *</span>
+            </>
+          }
+        >
+          {myProductsLoading ? (
+            <div className="flex h-11 items-center rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-500">
+              Loading assigned products...
+            </div>
+          ) : productOptions.length > 0 ? (
+            <Select
+              name="productId"
+              value={formData.productId ? String(formData.productId) : ""}
+              onChange={handleInputChange}
+              required
+            >
+              <option value="">Select Product (e.g. LAP / UBL)</option>
+              {productOptions.map((product) => (
+                <option key={product.id} value={String(product.id)}>
+                  {product.name} ({product.code})
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800">
+              No products assigned to your account. Contact Admin to assign products (e.g. LAP, UBL).
+            </div>
+          )}
+        </Field>
+
+        <Field
+          containerClassName="md:col-span-1"
+          label={
+            <>
+              Requested Loan Amount (₹)
+              <span className="text-red-600 font-bold"> *</span>
+            </>
+          }
+          type="number"
+          name="requestedAmount"
+          min="1"
+          value={formData.requestedAmount || ""}
+          onChange={handleInputChange}
+          required
+          placeholder="e.g. 1500000"
+        />
         <Field
           containerClassName="md:col-span-1"
           label={
@@ -63,6 +124,7 @@ export default function Step1BasicInfo({
           }
           type="date"
           name="dob"
+          max={new Date().toISOString().split("T")[0]}
           value={formData.dob ? String(formData.dob).slice(0, 10) : ""}
           onChange={handleInputChange}
         />

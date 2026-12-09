@@ -143,6 +143,8 @@ export const PREMISES_TYPE_OPTIONS = [
 export const CONSTRUCTION_STATUS_OPTIONS = ["Under Construction", "Completed"];
 
 export const emptyForm = {
+  productId: "",
+  requestedAmount: "",
   customerName: "",
   customerType: "INDIVIDUAL",
   dob: "",

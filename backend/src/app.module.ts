@@ -8,6 +8,7 @@ import { join } from 'path';
 
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { PermissionsGuard } from './common/guards/permissions.guard';
+import { PunchInGuard } from './common/guards/punch-in.guard';
 import { RateLimitGuard } from './common/guards/rate-limit.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { RequestIdInterceptor } from './common/interceptors/request-id.interceptor';
@@ -30,6 +31,7 @@ import { CustomerProfilesModule } from './modules/customer-profiles/customer-pro
 import { DashboardsModule } from './modules/dashboards/dashboards.module';
 import { DocumentsModule } from './modules/documents/documents.module';
 import { GeoModule } from './modules/geo/geo.module';
+import { HierarchyModule } from './modules/hierarchy/hierarchy.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { PermissionsModule } from './modules/permissions/permissions.module';
 import { RolesModule } from './modules/roles/roles.module';
@@ -44,6 +46,7 @@ import { OpsModule } from './modules/operation/ops.module';
 import { LmsModule } from './modules/lms/lms.module';
 
 import { PartnerModule } from './modules/partners/partner.module';
+import { ProductsModule } from './modules/products/products.module';
 import { HubModule } from './modules/admin/hub/hub.module';
 import { SpokesModule } from './modules/admin/spokes/spokes.module';
 import { AttendanceModule } from './modules/attendance/attendance.module';
@@ -90,12 +93,14 @@ import { ClaimsModule } from './modules/claims/claims.module';
     DashboardsModule,
     FieldVisitsModule,
     GeoModule,
+    HierarchyModule,
     VarificationModule,
     ChargesReceiptsModule,
     ValuationModule,
     LegalModule,
     LmsModule,
     PartnerModule,
+    ProductsModule,
     
     OpsModule,
     
@@ -111,6 +116,7 @@ import { ClaimsModule } from './modules/claims/claims.module';
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_GUARD, useClass: PermissionsGuard },
+    { provide: APP_GUARD, useClass: PunchInGuard },
     { provide: APP_INTERCEPTOR, useClass: RequestIdInterceptor },
   ],
 })

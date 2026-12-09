@@ -217,6 +217,7 @@ apiClient.interceptors.response.use(
       success: false,
       status,
       errorCode: responseData?.errorCode,
+      data: responseData?.data ?? null,
       message,
       errors: responseData?.errors || [],
       requestId:

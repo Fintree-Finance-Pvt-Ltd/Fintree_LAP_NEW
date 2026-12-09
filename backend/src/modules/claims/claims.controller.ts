@@ -167,83 +167,99 @@ export class ClaimsController {
    */
   @Get('stats')
   async getClaimStats(
-    @CurrentUser() user: { id: number; email: string; roles: string[] },
+    @CurrentUser() user: { id: number; email?: string | null; roles: string[] },
     @Query('userId') queryUserId?: string,
     @Query('scope') scope?: string,
     @Query('month') month?: string,
   ) {
-    const isAdmin =
-      user.roles?.includes(RoleCode.ADMIN) ||
-      (user.email && user.email.toLowerCase().includes('admin'));
-
-    let targetUserId: number | undefined = user.id;
-    if (isAdmin) {
-      if (scope === 'all' || queryUserId === 'all') {
-        targetUserId = undefined;
-      } else if (queryUserId && !isNaN(parseInt(queryUserId, 10))) {
-        targetUserId = parseInt(queryUserId, 10);
-      }
-    }
-    return this.claimsService.getClaimStats(targetUserId, month);
+    return this.claimsService.getClaimStats(user, queryUserId, scope, month);
   }
 
   /**
-   * Admin: View all claims across organization
+   * Admin / Reporting Manager: View claims in scope
    */
   @Get('admin/all')
-  @Roles(RoleCode.ADMIN)
-  async getAllClaims(@Query() query: QueryClaimsDto) {
-    return this.claimsService.getAllClaims(query);
+  @Roles(
+    RoleCode.ADMIN,
+    RoleCode.STATE_HEAD,
+    RoleCode.CLUSTER_MANAGER,
+    RoleCode.BM,
+  )
+  async getAllClaims(
+    @Query() query: QueryClaimsDto,
+    @CurrentUser() user: { id: number; roles: string[] },
+  ) {
+    return this.claimsService.getAllClaims(query, user);
   }
 
   /**
-   * Admin: Approve claim
+   * Admin / Reporting Manager: Approve claim
    */
   @Post('admin/:id/approve')
-  @Roles(RoleCode.ADMIN)
+  @Roles(
+    RoleCode.ADMIN,
+    RoleCode.STATE_HEAD,
+    RoleCode.CLUSTER_MANAGER,
+    RoleCode.BM,
+  )
   async approveClaim(
-    @CurrentUser() user: { id: number; email: string; roles: string[] },
+    @CurrentUser() user: { id: number; email?: string | null; roles: string[] },
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: ApproveClaimDto,
   ) {
-    return this.claimsService.approveClaim(id, user.id, dto);
+    return this.claimsService.approveClaim(id, user.id, dto, user);
   }
 
   /**
-   * Admin: Bulk approve claims
+   * Admin / Reporting Manager: Bulk approve claims
    */
   @Post('admin/bulk-approve')
-  @Roles(RoleCode.ADMIN)
+  @Roles(
+    RoleCode.ADMIN,
+    RoleCode.STATE_HEAD,
+    RoleCode.CLUSTER_MANAGER,
+    RoleCode.BM,
+  )
   async bulkApproveClaims(
-    @CurrentUser() user: { id: number; email: string; roles: string[] },
+    @CurrentUser() user: { id: number; email?: string | null; roles: string[] },
     @Body() dto: BulkApproveClaimsDto,
   ) {
-    return this.claimsService.bulkApproveClaims(user.id, dto);
+    return this.claimsService.bulkApproveClaims(user.id, dto, user);
   }
 
   /**
-   * Admin: Reject claim
+   * Admin / Reporting Manager: Reject claim
    */
   @Post('admin/:id/reject')
-  @Roles(RoleCode.ADMIN)
+  @Roles(
+    RoleCode.ADMIN,
+    RoleCode.STATE_HEAD,
+    RoleCode.CLUSTER_MANAGER,
+    RoleCode.BM,
+  )
   async rejectClaim(
-    @CurrentUser() user: { id: number; email: string; roles: string[] },
+    @CurrentUser() user: { id: number; email?: string | null; roles: string[] },
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: RejectClaimDto,
   ) {
-    return this.claimsService.rejectClaim(id, user.id, dto);
+    return this.claimsService.rejectClaim(id, user.id, dto, user);
   }
 
   /**
-   * Admin: Bulk reject claims
+   * Admin / Reporting Manager: Bulk reject claims
    */
   @Post('admin/bulk-reject')
-  @Roles(RoleCode.ADMIN)
+  @Roles(
+    RoleCode.ADMIN,
+    RoleCode.STATE_HEAD,
+    RoleCode.CLUSTER_MANAGER,
+    RoleCode.BM,
+  )
   async bulkRejectClaims(
-    @CurrentUser() user: { id: number; email: string; roles: string[] },
+    @CurrentUser() user: { id: number; email?: string | null; roles: string[] },
     @Body() dto: BulkRejectClaimsDto,
   ) {
-    return this.claimsService.bulkRejectClaims(user.id, dto);
+    return this.claimsService.bulkRejectClaims(user.id, dto, user);
   }
 
   /**
@@ -260,10 +276,24 @@ export class ClaimsController {
   }
 
   /**
+   * Get claim audit trail
+   */
+  @Get(':id/audit')
+  async getClaimAuditTrail(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: { id: number; roles: string[] },
+  ) {
+    return this.claimsService.getClaimAuditTrail(id, user);
+  }
+
+  /**
    * Get claim details by ID
    */
   @Get(':id')
-  async getClaimById(@Param('id', ParseIntPipe) id: number) {
-    return this.claimsService.getClaimById(id);
+  async getClaimById(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: { id: number; roles: string[] },
+  ) {
+    return this.claimsService.getClaimById(id, user);
   }
 }

@@ -25,6 +25,7 @@ import { diskStorage } from "multer";
 
 import type { Request, Response } from "express";
 
+import { RequirePunchIn } from "../../common/decorators/require-punch-in.decorator";
 import { FieldVisitsService } from "./field-visits.service";
 
 type AuthenticatedRequest = Request & {
@@ -165,6 +166,7 @@ export class FieldVisitsController {
   ===================================================== */
 
   @Post("save")
+  @RequirePunchIn()
   saveVisit(
     @Param("applicationId", ParseIntPipe)
     applicationId: number,
@@ -193,6 +195,7 @@ export class FieldVisitsController {
   ===================================================== */
 
   @Post("complete")
+  @RequirePunchIn()
   completeVisits(
     @Param("applicationId", ParseIntPipe)
     applicationId: number,
@@ -227,6 +230,7 @@ export class FieldVisitsController {
   ===================================================== */
 
   @Post("documents")
+  @RequirePunchIn()
   @UseInterceptors(FileInterceptor("file", fieldVisitDocumentUpload))
   uploadFieldVisitDocument(
     @Param("applicationId", ParseIntPipe)
@@ -300,6 +304,7 @@ export class FieldVisitsController {
   ===================================================== */
 
   @Delete("documents/:documentId")
+  @RequirePunchIn()
   deleteFieldVisitDocument(
     @Param("applicationId", ParseIntPipe)
     applicationId: number,

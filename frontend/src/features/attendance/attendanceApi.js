@@ -36,6 +36,20 @@ export const attendanceApi = {
 
   getTodaysMap: (params = {}) =>
     apiClient.get("/attendance/todays-map", { params }),
+
+  getPendingUnlockRequests: () =>
+    apiClient.get("/attendance/unlock-requests/pending"),
+
+  getUnlockAuditTrail: (status) =>
+    apiClient.get("/attendance/unlock-requests/history", {
+      params: status ? { status } : {},
+    }),
+
+  approveUnlockRequest: (id, remarks = "") =>
+    apiClient.post(`/attendance/unlock-requests/${id}/approve`, { remarks }),
+
+  rejectUnlockRequest: (id, remarks = "") =>
+    apiClient.post(`/attendance/unlock-requests/${id}/reject`, { remarks }),
 };
 
 

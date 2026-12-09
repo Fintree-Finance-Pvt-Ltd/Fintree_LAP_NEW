@@ -1,51 +1,66 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useDispatch } from "react-redux";
+import { useNavigate } from "react-router-dom";
 
 import { Button } from "../../../components/ui/button.jsx";
 import { Card, CardContent } from "../../../components/ui/card.jsx";
 import { Input } from "../../../components/ui/input.jsx";
-
-import { useDispatch } from "react-redux";
-import { useNavigate } from "react-router-dom";
 import { authApi } from "../authApi.js";
 import { setCredentials } from "../authSlice.js";
 
 export default function LoginPage() {
-  const [spokes, setSpokes] = useState([]);
-
-  useEffect(() => {
-    authApi
-      .getSpokes()
-      .then((res) => setSpokes(res.data ?? []))
-      .catch(() => setSpokes([]));
-  }, []);
-
   const [form, setForm] = useState({
-    email: "admin@fintree.in",
-    password: "Password@123",
-    spoke: "",
+    mobile: "",
+    password: "",
   });
+  const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
+  const [lockInfo, setLockInfo] = useState(null);
+  const [unlockReason, setUnlockReason] = useState("");
+  const [requestingUnlock, setRequestingUnlock] = useState(false);
+  const [unlockMessage, setUnlockMessage] = useState("");
+
+  const [showForgotModal, setShowForgotModal] = useState(false);
+  const [forgotStep, setForgotStep] = useState(1);
+  const [forgotMobile, setForgotMobile] = useState("");
+  const [forgotOtp, setForgotOtp] = useState("");
+  const [forgotNewPassword, setForgotNewPassword] = useState("");
+  const [forgotBusy, setForgotBusy] = useState(false);
+  const [forgotError, setForgotError] = useState("");
+  const [forgotSuccess, setForgotSuccess] = useState("");
+
   const dispatch = useDispatch();
   const navigate = useNavigate();
 
-  useEffect(() => {
-    if (!form.spoke && spokes?.length) {
-      setForm((prev) => ({ ...prev, spoke: spokes[0]?.name ?? "" }));
-    }
-  }, [spokes]);
-
   const submit = async (event) => {
     event.preventDefault();
+    setErrorMessage("");
+    setLockInfo(null);
+    setUnlockMessage("");
+
+    const mobileDigits = String(form.mobile || "").replace(/[^\d]/g, "");
+    if (mobileDigits.length < 10 || mobileDigits.length > 15) {
+      setErrorMessage("Please enter a valid 10 to 15 digit mobile number.");
+      return;
+    }
+
+    if (!form.password || form.password.length < 8) {
+      setErrorMessage("Please enter your password (minimum 8 characters).");
+      return;
+    }
 
     try {
-      const response = await authApi.login(form);
+      setSubmitting(true);
+      const response = await authApi.login({
+        mobile: mobileDigits,
+        password: form.password,
+      });
 
-      // Save either Axios envelope or direct data response.
-      const authData = response.data?.data ?? response.data;
-
+      const authData = response?.data ?? response;
       dispatch(setCredentials(authData));
 
-      // Clear previous dismissal flags so Start Work popup shows on fresh login
       try {
         Object.keys(sessionStorage).forEach((key) => {
           if (key.startsWith("lap_attendance_dismissed")) {
@@ -56,11 +71,10 @@ export default function LoginPage() {
         // ignore
       }
 
-      // Store login details for session persistence.
       try {
         window.localStorage.setItem("loginDetails", JSON.stringify(authData));
       } catch {
-        // ignore storage errors (e.g., private mode)
+        // ignore storage errors
       }
 
       const roles = Array.isArray(authData?.user?.roles)
@@ -68,17 +82,112 @@ export default function LoginPage() {
         : [];
 
       const destination = roles.includes("RM") ? "/rmDashboard" : "/dashboard";
-
-      // const destination = roles.includes("ADMIN")
-      // ? "/adminDashboard"
-      // : "/dashboard";
-
       navigate(destination, { replace: true });
     } catch (error) {
-      console.error(
-        "Login failed:",
-        error?.response?.data?.message ?? error.message,
+      if (error?.errorCode === "ACCOUNT_LOCKED_MISSED_PUNCH_OUT") {
+        setLockInfo(error?.data || { locked: true });
+        setErrorMessage(error?.message || "Your account is locked due to missed punch-out.");
+      } else {
+        const msg =
+          error?.message ||
+          error?.response?.data?.message ||
+          "Invalid mobile number or password.";
+        setErrorMessage(Array.isArray(msg) ? msg.join(", ") : String(msg));
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRequestUnlock = async () => {
+    const mobileDigits = String(form.mobile || "").replace(/[^\d]/g, "");
+    if (mobileDigits.length < 10 || !form.password) {
+      setErrorMessage("Enter your mobile number and password to submit an unlock request.");
+      return;
+    }
+
+    try {
+      setRequestingUnlock(true);
+      setUnlockMessage("");
+      const res = await authApi.requestUnlock({
+        mobile: mobileDigits,
+        password: form.password,
+        reason: unlockReason.trim() || undefined,
+      });
+      const payload = res?.data ?? res;
+      setUnlockMessage(
+        res?.message ||
+          payload?.message ||
+          "Unlock approval request sent to your reporting manager.",
       );
+      if (payload?.request) {
+        setLockInfo((prev) => ({
+          ...(prev || {}),
+          pendingRequest: payload.request,
+        }));
+      }
+    } catch (err) {
+      setErrorMessage(err?.message || "Failed to submit unlock request.");
+    } finally {
+      setRequestingUnlock(false);
+    }
+  };
+
+  const handleSendForgotOtp = async (e) => {
+    e.preventDefault();
+    setForgotError("");
+    setForgotSuccess("");
+    const digits = String(forgotMobile || "").replace(/[^\d]/g, "");
+    if (digits.length < 10 || digits.length > 15) {
+      setForgotError("Enter a valid 10 to 15 digit registered mobile number.");
+      return;
+    }
+    try {
+      setForgotBusy(true);
+      const res = await authApi.sendForgotPasswordOtp({ mobile: digits });
+      setForgotStep(2);
+      setForgotSuccess(
+        res?.message || "OTP sent to your registered mobile number.",
+      );
+    } catch (err) {
+      setForgotError(err?.message || "Failed to send OTP.");
+    } finally {
+      setForgotBusy(false);
+    }
+  };
+
+  const handleResetPassword = async (e) => {
+    e.preventDefault();
+    setForgotError("");
+    setForgotSuccess("");
+    const digits = String(forgotMobile || "").replace(/[^\d]/g, "");
+    if (!/^\d{6}$/.test(forgotOtp.trim())) {
+      setForgotError("Please enter the 6-digit OTP.");
+      return;
+    }
+    if (!forgotNewPassword || forgotNewPassword.length < 8) {
+      setForgotError("New password must be at least 8 characters.");
+      return;
+    }
+    try {
+      setForgotBusy(true);
+      const res = await authApi.resetPasswordWithOtp({
+        mobile: digits,
+        otp: forgotOtp.trim(),
+        newPassword: forgotNewPassword,
+      });
+      setForgotSuccess(res?.message || "Password reset successfully.");
+      setForm({ mobile: digits, password: "" });
+      setTimeout(() => {
+        setShowForgotModal(false);
+        setForgotStep(1);
+        setForgotOtp("");
+        setForgotNewPassword("");
+      }, 1200);
+    } catch (err) {
+      setForgotError(err?.message || "Failed to reset password.");
+    } finally {
+      setForgotBusy(false);
     }
   };
 
@@ -86,12 +195,11 @@ export default function LoginPage() {
     <div className="flex min-h-[100dvh] w-full overflow-x-hidden bg-[#021933]">
       {/* Left Column: Brand Hero Banner */}
       <div className="relative hidden w-[40%] flex-col justify-between border-r border-slate-900/20 bg-gradient-to-b from-[#031e3d] to-[#010f20] p-8 text-white lg:flex lg:p-12 xl:w-[35%]">
-        <div className="absolute inset-0 opacity-10 mix-blend-overlay bg-[url('https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?q=80&w=1200')] bg-cover bg-center" />
+        <div className="absolute inset-0 bg-[url('https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?q=80&w=1200')] bg-cover bg-center opacity-10 mix-blend-overlay" />
 
         {/* Brand Header */}
-
         <div className="relative z-10 flex items-center gap-2">
-          <div className="flex h-25 w-48 items-center justify-start bg-transparent ml-40">
+          <div className="ml-40 flex h-25 w-48 items-center justify-start bg-transparent">
             <img
               src="/images/logo-removebg-preview.png"
               alt="Fintree Finance Logo"
@@ -101,12 +209,12 @@ export default function LoginPage() {
         </div>
 
         {/* Hero Central Text */}
-        <div className="relative z-[101] flex flex-col justify-center flex-1">
+        <div className="relative z-[101] flex flex-1 flex-col justify-center">
           <div className="max-w-xl space-y-4">
-            <h1 className="text-4xl lg:text-4xl font-medium tracking-tight text-slate-100 leading-tight">
+            <h1 className="text-4xl font-medium leading-tight tracking-tight text-slate-100 lg:text-4xl">
               Loan Against Property
               <br />
-              <span className="text-2xl lg:text-3xl text-slate-400 font-normal">
+              <span className="text-2xl font-normal text-slate-400 lg:text-3xl">
                 Origination System
               </span>
             </h1>
@@ -133,45 +241,50 @@ export default function LoginPage() {
                   Secure login
                 </h2>
                 <p className="mt-2 text-base text-slate-400">
-                  Sign in to continue to your account
+                  Sign in with your registered mobile number
                 </p>
               </div>
 
               <form className="space-y-5" onSubmit={submit}>
-                {/* Email Field */}
+                {/* Mobile Number Field */}
                 <div className="space-y-2">
                   <label
-                    htmlFor="email"
-                    className="text-sm font-medium text-slate-300 tracking-wide"
+                    htmlFor="mobile"
+                    className="text-sm font-medium tracking-wide text-slate-300"
                   >
-                    Employee Code / Email
+                    Mobile Number
                   </label>
                   <div className="relative">
                     <span className="absolute inset-y-0 left-0 flex items-center pl-4 text-slate-400">
                       <svg
-                        xmlns="http://www.w3.org/2000/xl"
+                        xmlns="http://www.w3.org/2000/svg"
                         fill="none"
                         viewBox="0 0 24 24"
                         strokeWidth={1.5}
                         stroke="currentColor"
-                        className="w-5 h-5"
+                        className="h-5 w-5"
                       >
                         <path
                           strokeLinecap="round"
                           strokeLinejoin="round"
-                          d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z"
+                          d="M10.5 1.5H8.25A2.25 2.25 0 0 0 6 3.75v16.5a2.25 2.25 0 0 0 2.25 2.25h7.5A2.25 2.25 0 0 0 18 20.25V3.75a2.25 2.25 0 0 0-2.25-2.25H13.5m-3 0V3h3V1.5m-3 0h3m-3 18.75h3"
                         />
                       </svg>
                     </span>
                     <Input
-                      id="email"
-                      type="email"
-                      className="pl-11 h-12 bg-white/5 border-white/10 text-white focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:border-transparent rounded-xl text-base placeholder:text-slate-500 transition-all"
-                      placeholder="Enter employee code"
-                      value={form.email}
-                      onChange={(event) =>
-                        setForm({ ...form, email: event.target.value })
-                      }
+                      id="mobile"
+                      type="tel"
+                      inputMode="numeric"
+                      autoComplete="tel"
+                      className="h-12 rounded-xl border-white/10 bg-white/5 pl-11 text-base text-white transition-all placeholder:text-slate-500 focus-visible:border-transparent focus-visible:ring-2 focus-visible:ring-blue-500"
+                      placeholder="Enter mobile number (e.g. 9999990001)"
+                      value={form.mobile}
+                      onChange={(event) => {
+                        setErrorMessage("");
+                        setLockInfo(null);
+                        setUnlockMessage("");
+                        setForm({ ...form, mobile: event.target.value });
+                      }}
                     />
                   </div>
                 </div>
@@ -180,7 +293,7 @@ export default function LoginPage() {
                 <div className="space-y-2">
                   <label
                     htmlFor="password"
-                    className="text-sm font-medium text-slate-300 tracking-wide"
+                    className="text-sm font-medium tracking-wide text-slate-300"
                   >
                     Password
                   </label>
@@ -192,7 +305,7 @@ export default function LoginPage() {
                         viewBox="0 0 24 24"
                         strokeWidth={1.5}
                         stroke="currentColor"
-                        className="w-5 h-5"
+                        className="h-5 w-5"
                       >
                         <path
                           strokeLinecap="round"
@@ -203,22 +316,31 @@ export default function LoginPage() {
                     </span>
                     <Input
                       id="password"
-                      type="password"
-                      className="pl-11 h-12 bg-white/5 border-white/10 text-white focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:border-transparent rounded-xl text-base placeholder:text-slate-500 transition-all"
+                      type={showPassword ? "text" : "password"}
+                      autoComplete="current-password"
+                      className="h-12 rounded-xl border-white/10 bg-white/5 pl-11 pr-11 text-base text-white transition-all placeholder:text-slate-500 focus-visible:border-transparent focus-visible:ring-2 focus-visible:ring-blue-500"
                       placeholder="Enter password"
                       value={form.password}
-                      onChange={(event) =>
-                        setForm({ ...form, password: event.target.value })
-                      }
+                      onChange={(event) => {
+                        setErrorMessage("");
+                        setLockInfo(null);
+                        setUnlockMessage("");
+                        setForm({ ...form, password: event.target.value });
+                      }}
                     />
-                    <span className="absolute inset-y-0 right-0 flex items-center pr-4 text-slate-400 cursor-pointer hover:text-slate-200 transition-colors">
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      className="absolute inset-y-0 right-0 flex items-center pr-4 text-slate-400 transition-colors hover:text-slate-200"
+                    >
                       <svg
                         xmlns="http://www.w3.org/2000/svg"
                         fill="none"
                         viewBox="0 0 24 24"
                         strokeWidth={1.5}
                         stroke="currentColor"
-                        className="w-5 h-5"
+                        className="h-5 w-5"
                       >
                         <path
                           strokeLinecap="round"
@@ -231,113 +353,211 @@ export default function LoginPage() {
                           d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"
                         />
                       </svg>
-                    </span>
+                    </button>
                   </div>
                 </div>
 
-                {/* Spoke Dropdown */}
-                <div className="space-y-2">
-                  <label
-                    htmlFor="spoke"
-                    className="text-sm font-medium text-slate-300 tracking-wide"
-                  >
-                    Hub / Spoke
-                  </label>
-                  <div className="relative">
-                    <span className="absolute inset-y-0 left-0 flex items-center pl-4 text-slate-400">
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        strokeWidth={1.5}
-                        stroke="currentColor"
-                        className="w-5 h-5"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M15 10.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"
-                        />
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25s-7.5-4.108-7.5-11.25a7.5 7.5 0 1 1 15 0Z"
-                        />
-                      </svg>
-                    </span>
-                    <select
-                      id="spoke"
-                      className="w-full pl-11 pr-10 h-12 bg-white/5 border border-white/10 text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent rounded-xl text-base appearance-none transition-all cursor-pointer outline-none"
-                      value={form.spoke}
-                      onChange={(event) =>
-                        setForm({ ...form, spoke: event.target.value })
-                      }
-                    >
-                      {spokes?.length ? (
-                        spokes.map((s) => (
-                          <option
-                            key={s.id}
-                            value={s.name}
-                            className="bg-[#031e3d] text-white"
-                          >
-                            {s.name}
-                          </option>
-                        ))
-                      ) : (
-                        <option value="" className="bg-[#031e3d] text-white">
-                          Loading...
-                        </option>
-                      )}
-                    </select>
-                    <span className="absolute inset-y-0 right-0 flex items-center pr-4 text-slate-400 pointer-events-none">
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        strokeWidth={1.5}
-                        stroke="currentColor"
-                        className="w-4 h-4"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="m19.5 8.25-7.5 7.5-7.5-7.5"
-                        />
-                      </svg>
-                    </span>
+                {errorMessage && (
+                  <div className="rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-sm font-medium text-red-200">
+                    {errorMessage}
                   </div>
-                </div>
+                )}
+
+                {lockInfo && (
+                  <div className="space-y-3 rounded-xl border border-amber-400/30 bg-amber-500/10 p-4 text-sm text-amber-100">
+                    <div className="font-bold text-amber-300">
+                      ID Locked — Missed Punch-Out ({lockInfo.missedDate})
+                    </div>
+                    <div className="text-xs text-slate-200">
+                      Reporting Authority:{" "}
+                      <span className="font-semibold text-white">
+                        {lockInfo.reportingManager?.name
+                          ? `${lockInfo.reportingManager.name} (${lockInfo.reportingManager.roleName || lockInfo.reportingManager.roleCode})`
+                          : "Admin"}
+                      </span>
+                    </div>
+
+                    {lockInfo.pendingRequest ? (
+                      <div className="rounded-lg border border-blue-400/30 bg-blue-500/15 px-3 py-2 text-xs text-blue-100">
+                        Unlock request is <span className="font-bold">PENDING</span> approval from{" "}
+                        <span className="font-semibold">{lockInfo.pendingRequest.approverName}</span>.
+                      </div>
+                    ) : (
+                      <>
+                        <input
+                          type="text"
+                          value={unlockReason}
+                          onChange={(e) => setUnlockReason(e.target.value)}
+                          placeholder="Reason for missing End Work (optional)"
+                          className="h-10 w-full rounded-lg border border-white/15 bg-white/10 px-3 text-xs text-white placeholder:text-slate-400 outline-none focus:border-amber-400"
+                        />
+                        <Button
+                          type="button"
+                          onClick={handleRequestUnlock}
+                          disabled={requestingUnlock}
+                          className="h-10 w-full rounded-lg bg-amber-500 text-xs font-bold text-slate-950 hover:bg-amber-400"
+                        >
+                          {requestingUnlock
+                            ? "Sending Unlock Request..."
+                            : "Request Approval from Reporting Person"}
+                        </Button>
+                      </>
+                    )}
+
+                    {unlockMessage && (
+                      <div className="rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-3 py-2 text-xs text-emerald-200">
+                        {unlockMessage}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Remember + Forgot */}
                 <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
-                  <label className="flex items-center gap-2 text-sm text-slate-300 cursor-pointer select-none">
+                  <label className="flex cursor-pointer select-none items-center gap-2 text-sm text-slate-300">
                     <input
                       type="checkbox"
                       checked={rememberMe}
                       onChange={(e) => setRememberMe(e.target.checked)}
-                      className="h-4 w-4 rounded border-white/10 bg-white/5 text-blue-500 focus:ring-blue-500/50 accent-blue-500"
+                      className="h-4 w-4 rounded border-white/10 bg-white/5 text-blue-500 accent-blue-500 focus:ring-blue-500/50"
                     />
                     <span>Remember me</span>
                   </label>
-                  <a
-                    href="#forgot"
-                    className="text-sm font-medium text-blue-400 hover:text-blue-300 hover:underline transition-colors"
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotMobile(form.mobile || "");
+                      setForgotStep(1);
+                      setForgotOtp("");
+                      setForgotNewPassword("");
+                      setForgotError("");
+                      setForgotSuccess("");
+                      setShowForgotModal(true);
+                    }}
+                    className="text-left text-sm font-medium text-blue-400 transition-colors hover:text-blue-300 hover:underline sm:text-right"
                   >
                     Forgot Password?
-                  </a>
+                  </button>
                 </div>
 
                 <Button
                   type="submit"
-                  className="w-full h-12 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-base font-medium tracking-wide transition-all shadow-lg shadow-blue-600/20 mt-2"
+                  disabled={submitting}
+                  className="mt-2 h-12 w-full rounded-xl bg-blue-600 text-base font-medium tracking-wide text-white shadow-lg shadow-blue-600/20 transition-all hover:bg-blue-500 disabled:opacity-60"
                 >
-                  Sign In
+                  {submitting ? "Signing in..." : "Sign In"}
                 </Button>
               </form>
             </CardContent>
           </Card>
         </div>
       </div>
+
+      {showForgotModal && (
+        <div className="fixed inset-0 z-[200] flex items-end justify-center bg-slate-950/75 p-3 backdrop-blur-sm sm:items-center sm:p-4">
+          <div className="w-full max-w-md rounded-3xl border border-white/15 bg-[#061d3a] p-6 text-white shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-bold">Reset Password via OTP</h3>
+                <p className="text-xs text-slate-400">
+                  Verify your registered mobile number to set a new password
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowForgotModal(false)}
+                className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-bold text-slate-300 hover:bg-white/20"
+              >
+                Close
+              </button>
+            </div>
+
+            {forgotStep === 1 ? (
+              <form onSubmit={handleSendForgotOtp} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-300">
+                    Registered Mobile Number
+                  </label>
+                  <Input
+                    type="tel"
+                    inputMode="numeric"
+                    value={forgotMobile}
+                    onChange={(e) => setForgotMobile(e.target.value)}
+                    placeholder="Enter 10-digit mobile number"
+                    className="h-11 rounded-xl border-white/15 bg-white/5 text-white placeholder:text-slate-500"
+                  />
+                </div>
+                {forgotError && (
+                  <p className="rounded-xl border border-red-400/30 bg-red-500/15 px-3 py-2 text-xs text-red-200">
+                    {forgotError}
+                  </p>
+                )}
+                <Button
+                  type="submit"
+                  disabled={forgotBusy}
+                  className="h-11 w-full rounded-xl bg-blue-600 text-sm font-bold text-white hover:bg-blue-500"
+                >
+                  {forgotBusy ? "Sending OTP..." : "Send OTP"}
+                </Button>
+              </form>
+            ) : (
+              <form onSubmit={handleResetPassword} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-300">
+                    6-Digit OTP
+                  </label>
+                  <Input
+                    type="text"
+                    inputMode="numeric"
+                    value={forgotOtp}
+                    onChange={(e) => setForgotOtp(e.target.value)}
+                    placeholder="Enter 6-digit OTP"
+                    className="h-11 rounded-xl border-white/15 bg-white/5 text-white placeholder:text-slate-500"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-300">
+                    New Password (min 8 chars)
+                  </label>
+                  <Input
+                    type="password"
+                    value={forgotNewPassword}
+                    onChange={(e) => setForgotNewPassword(e.target.value)}
+                    placeholder="Enter new password"
+                    className="h-11 rounded-xl border-white/15 bg-white/5 text-white placeholder:text-slate-500"
+                  />
+                </div>
+                {forgotError && (
+                  <p className="rounded-xl border border-red-400/30 bg-red-500/15 px-3 py-2 text-xs text-red-200">
+                    {forgotError}
+                  </p>
+                )}
+                {forgotSuccess && (
+                  <p className="rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3 py-2 text-xs text-emerald-200">
+                    {forgotSuccess}
+                  </p>
+                )}
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setForgotStep(1)}
+                    className="h-11 rounded-xl border border-white/15 px-4 text-xs font-bold text-slate-300 hover:bg-white/10"
+                  >
+                    Back
+                  </button>
+                  <Button
+                    type="submit"
+                    disabled={forgotBusy}
+                    className="h-11 flex-1 rounded-xl bg-blue-600 text-sm font-bold text-white hover:bg-blue-500"
+                  >
+                    {forgotBusy ? "Resetting..." : "Verify & Reset Password"}
+                  </Button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

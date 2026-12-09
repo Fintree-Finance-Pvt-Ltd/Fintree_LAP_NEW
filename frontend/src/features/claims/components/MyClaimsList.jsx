@@ -38,7 +38,9 @@ export default function MyClaimsList({
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
   const [sortBy, setSortBy] = useState("NEWEST"); // NEWEST | OLDEST | AMOUNT_HIGH | AMOUNT_LOW | DATE
-  const [viewMode, setViewMode] = useState("table"); // "cards" | "table"
+  const [viewMode, setViewMode] = useState(() =>
+    typeof window !== "undefined" && window.innerWidth < 768 ? "cards" : "table",
+  ); // "cards" | "table"
   const [inspectingClaim, setInspectingClaim] = useState(null);
   const [selectedReceiptClaim, setSelectedReceiptClaim] = useState(null);
   const [cancellingId, setCancellingId] = useState(null);
@@ -199,6 +201,7 @@ export default function MyClaimsList({
             Disbursed
           </span>
         );
+      case "PROCESSING":
       case "IN_PROCESS":
         return (
           <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] font-medium text-slate-700">
@@ -702,6 +705,7 @@ export default function MyClaimsList({
           claim={inspectingClaim}
           onRefresh={onRefresh}
           isAdmin={false}
+          canManagePayment={false}
         />
       )}
 

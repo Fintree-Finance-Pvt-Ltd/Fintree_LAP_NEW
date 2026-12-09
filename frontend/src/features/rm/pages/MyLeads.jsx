@@ -393,11 +393,13 @@ export default function MyLeads() {
 
         {/* Work Status Notification Bar for RMs */}
         {!isBM && (
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 rounded-2xl border px-5 py-3.5 text-xs font-semibold shadow-2xs transition-all ${
-            isWorkStarted
-              ? 'border-emerald-200 bg-emerald-50/80 text-emerald-900'
-              : 'border-amber-300 bg-amber-50 text-amber-900'
-          }">
+          <div
+            className={`flex flex-col items-start justify-between gap-3 rounded-2xl border px-4 py-3.5 text-xs font-semibold shadow-2xs transition-all sm:flex-row sm:items-center sm:px-5 ${
+              isWorkStarted
+                ? "border-emerald-200 bg-emerald-50/80 text-emerald-900"
+                : "border-amber-300 bg-amber-50 text-amber-900"
+            }`}
+          >
             <div className="flex items-center gap-3">
               <span className={`flex h-8 w-8 items-center justify-center rounded-xl font-bold text-sm ${
                 isWorkStarted ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-white'
@@ -481,8 +483,94 @@ export default function MyLeads() {
         </div>
 
         {isBM ? (
-          <div className="rounded-[26px] border border-blue-100 bg-white/95 p-7 shadow-sm">
-            <div className="overflow-hidden rounded-2xl border border-blue-100">
+          <div className="rounded-[26px] border border-blue-100 bg-white/95 p-4 shadow-sm sm:p-7">
+            {/* Mobile Cards (< md) */}
+            <div className="space-y-3 md:hidden">
+              {query.isLoading ? (
+                <div className="py-10 text-center text-sm font-bold text-slate-400">
+                  Loading approval pipeline cases...
+                </div>
+              ) : approvalRows.length ? (
+                approvalRows.map((lead) => (
+                  <div
+                    key={`bm-mobile-${lead.id}`}
+                    className="rounded-2xl border border-blue-100 bg-white p-4 shadow-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-sm font-black text-slate-800">
+                            {lead.applicationNumber || `LAP-${lead.id}`}
+                          </p>
+                          {(lead.product?.code || lead.product?.name || lead.productName) && (
+                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                              {lead.product?.code || lead.product?.name || lead.productName}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 truncate text-sm font-bold text-slate-700">
+                          {lead.customerName || "-"}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {lead.mobile || lead.mobileNumber || "-"}
+                          {lead.pan || lead.panNumber ? ` • ${lead.pan || lead.panNumber}` : ""}
+                        </p>
+                      </div>
+                      <span
+                        className={`inline-flex shrink-0 rounded-full px-3 py-1 text-[11px] font-black ring-1 ring-inset ${getApprovalStatusBadge(
+                          lead.status,
+                        )}`}
+                      >
+                        {formatStatusLabel(lead.status)}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 text-xs">
+                      <div>
+                        <span className="block text-[10px] font-bold uppercase text-slate-400">
+                          Amount
+                        </span>
+                        <span className="font-bold text-slate-800">
+                          {formatCurrency(lead.requestedAmount)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] font-bold uppercase text-slate-400">
+                          Stage
+                        </span>
+                        <span className="font-semibold text-slate-700">
+                          {getApprovalStageLabel(lead)}
+                        </span>
+                      </div>
+                      <div className="col-span-2">
+                        <span className="block text-[10px] font-bold uppercase text-slate-400">
+                          Property / Location
+                        </span>
+                        <span className="font-medium text-slate-700">
+                          {getPropertyLabel(lead)} • {getLocationLabel(lead)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 border-t border-slate-100 pt-3">
+                      <Link
+                        to={`/applications/${lead.id}`}
+                        className="flex h-10 w-full items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-xs font-black text-blue-700 transition hover:bg-blue-100"
+                      >
+                        Open Case
+                      </Link>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <div className="py-10 text-center text-sm font-bold text-slate-400">
+                  No BM approval cases found.
+                </div>
+              )}
+            </div>
+
+            {/* Desktop Table (>= md) */}
+            <div className="hidden overflow-hidden rounded-2xl border border-blue-100 md:block">
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left">
                   <thead>
@@ -515,8 +603,13 @@ export default function MyLeads() {
                           className="transition-colors hover:bg-blue-50/40"
                         >
                           <td className="px-6 py-5">
-                            <div className="font-black text-slate-800">
-                              {lead.applicationNumber || `LAP-${lead.id}`}
+                            <div className="flex flex-wrap items-center gap-1.5 font-black text-slate-800">
+                              <span>{lead.applicationNumber || `LAP-${lead.id}`}</span>
+                              {(lead.product?.code || lead.product?.name || lead.productName) && (
+                                <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                                  {lead.product?.code || lead.product?.name || lead.productName}
+                                </span>
+                              )}
                             </div>
                             <div className="mt-1 text-xs font-semibold text-slate-500">
                               {lead.source || lead.channel || "Direct"}
@@ -599,9 +692,102 @@ export default function MyLeads() {
             </div>
           </div>
         ) : (
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left">
+          <div className="space-y-3 md:space-y-0">
+            {/* Mobile Cards (< md) */}
+            <div className="space-y-3 md:hidden">
+              {query.isLoading ? (
+                <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm font-medium text-slate-400">
+                  Fetching pipeline accounts...
+                </div>
+              ) : rmRows.length ? (
+                rmRows.map((lead) => {
+                  const statusFlags = workflowQueries.data?.[lead.id] ?? {};
+                  const nextStep = getNextWorkflowStep(statusFlags);
+                  const continueRoute =
+                    nextStep === "create-lead"
+                      ? `/create-lead/${lead.id}`
+                      : nextStep === "kyc-documents"
+                        ? `/kyc-documents/${lead.id}`
+                        : `/submit-bm/${lead.id}`;
+
+                  return (
+                    <div
+                      key={`rm-mobile-${lead.id}`}
+                      className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-sm font-bold text-slate-900">
+                              {lead.applicationNumber}
+                            </p>
+                            {(lead.product?.code || lead.product?.name || lead.productName) && (
+                              <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                                {lead.product?.code || lead.product?.name || lead.productName}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate text-sm font-semibold text-slate-800">
+                            {lead.customerName}
+                          </p>
+                          <p className="text-xs text-slate-500">{lead.mobile}</p>
+                        </div>
+                        <span
+                          className={`inline-flex shrink-0 items-center rounded-md px-2 py-1 text-[11px] font-semibold ring-1 ring-inset ${statusClass(
+                            lead.status,
+                          )}`}
+                        >
+                          {lead.status}
+                        </span>
+                      </div>
+
+                      <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 text-xs">
+                        <div>
+                          <span className="block text-[10px] font-bold uppercase text-slate-400">
+                            Amount
+                          </span>
+                          <span className="font-bold text-slate-900">
+                            {formatCurrency(lead.requestedAmount)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-bold uppercase text-slate-400">
+                            Journey
+                          </span>
+                          <span className="font-medium text-slate-700">
+                            {getLiveJourneyLabel(statusFlags)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-3">
+                        <Link
+                          to={`/applications/${lead.id}`}
+                          className="flex h-10 flex-1 items-center justify-center rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50"
+                        >
+                          View
+                        </Link>
+                        <Link
+                          to={continueRoute}
+                          className="flex h-10 flex-1 items-center justify-center rounded-xl bg-indigo-600 text-xs font-bold text-white hover:bg-indigo-500"
+                        >
+                          Continue Journey
+                        </Link>
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm font-medium text-slate-400">
+                  No active RM pipeline cases before BM submission.
+                </div>
+              )}
+            </div>
+
+            {/* Desktop Table (>= md) */}
+            <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:block">
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold uppercase tracking-wider text-slate-500">
                     <th className="px-6 py-4">Lead ID</th>
@@ -646,7 +832,14 @@ export default function MyLeads() {
                           className="transition-colors hover:bg-slate-50/50"
                         >
                           <td className="px-6 py-4 font-semibold text-slate-900">
-                            {lead.applicationNumber}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span>{lead.applicationNumber}</span>
+                              {(lead.product?.code || lead.product?.name || lead.productName) && (
+                                <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                                  {lead.product?.code || lead.product?.name || lead.productName}
+                                </span>
+                              )}
+                            </div>
                           </td>
 
                           <td className="px-4 py-4 font-medium text-slate-800">
@@ -723,6 +916,7 @@ export default function MyLeads() {
                   )}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         )}

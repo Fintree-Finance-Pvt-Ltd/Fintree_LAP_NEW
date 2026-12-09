@@ -3,6 +3,8 @@ import { useAuth } from "../../hooks/useAuth";
 
 const roleDefaultRoutes = {
   ADMIN: "/adminDashboard",
+  STATE_HEAD: "/manager-dashboard",
+  CLUSTER_MANAGER: "/manager-dashboard",
   RM: "/rmDashboard",
   BM: "/bmDashboard",
   CM: "/cm-application-data",
@@ -33,6 +35,8 @@ export default function RoleDashboardRedirect() {
 
   const priority = [
     "ADMIN",
+    "STATE_HEAD",
+    "CLUSTER_MANAGER",
     "RM",
     "BM",
     "CM",

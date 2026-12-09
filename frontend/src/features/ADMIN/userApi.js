@@ -2,25 +2,19 @@ import { apiClient } from "../../services/apiClient.js";
 
 export const usersApi = {
   getAllUsers: (config = {}) =>
-    apiClient.get(
-      "/users",
-      config,
-    ),
+    apiClient.get("/users", config),
 
   getAccessList: (config = {}) =>
-    apiClient.get(
-      "/users/access-list",
-      config,
-    ),
+    apiClient.get("/users/access-list", config),
 
-  // get users role access 
-  getUsersRoleAccess: (
-    config = {},
-  ) =>
-    apiClient.get(
-      "/users/role-access",
-      config,
-    ),
+  getUsersRoleAccess: (config = {}) =>
+    apiClient.get("/users/role-access", config),
+
+  toggleUserStatus: (userId, isActive) =>
+    apiClient.patch(`/users/${userId}/status`, { isActive }),
+
+  reassignLeads: (payload) =>
+    apiClient.post("/applications/reassign-leads", payload),
 
   //for roles
   getRoles: (config = {}) =>

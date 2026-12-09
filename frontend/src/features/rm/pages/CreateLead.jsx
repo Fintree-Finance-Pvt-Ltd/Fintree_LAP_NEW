@@ -660,11 +660,54 @@ export default function CreateLead() {
   const [aadhaarCooldownUntil, setAadhaarCooldownUntil] = useState(0);
   const [aadhaarCooldownSeconds, setAadhaarCooldownSeconds] = useState(0);
   const [applicationNumber, setApplicationNumber] = useState("");
+  const [existingProduct, setExistingProduct] = useState(null);
   const [formData, setFormData] = useState(
     location?.state?.formData
       ? { ...emptyForm, ...location.state.formData }
       : emptyForm,
   );
+
+  const myProductsQuery = useQuery({
+    queryKey: ["my-products"],
+    queryFn: () => rmApi.myProducts(),
+    retry: false,
+  });
+
+  const myProducts = useMemo(() => {
+    const raw =
+      myProductsQuery.data?.data?.data ??
+      myProductsQuery.data?.data ??
+      myProductsQuery.data ??
+      [];
+    return Array.isArray(raw) ? raw : [];
+  }, [myProductsQuery.data]);
+
+  const selectedProduct = useMemo(() => {
+    const pid = Number(formData.productId);
+    if (!pid) return null;
+    return (
+      myProducts.find((p) => Number(p.id) === pid) ||
+      (existingProduct && Number(existingProduct.id) === pid
+        ? existingProduct
+        : null)
+    );
+  }, [formData.productId, myProducts, existingProduct]);
+
+  const isUnsecuredProduct = useMemo(() => {
+    if (!selectedProduct) return false;
+    const code = String(selectedProduct.code || "").toUpperCase();
+    const name = String(selectedProduct.name || "").toLowerCase();
+    return code === "UBL" || name.includes("unsecured");
+  }, [selectedProduct]);
+
+  useEffect(() => {
+    if (myProducts.length === 1 && !formData.productId) {
+      setFormData((prev) => ({
+        ...prev,
+        productId: String(myProducts[0].id),
+      }));
+    }
+  }, [myProducts, formData.productId]);
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState("error");
 
@@ -763,6 +806,7 @@ export default function CreateLead() {
   const buildPayload = (isPatchUpdate = false, customFollowUp = null) => {
     const activeFollowUp = customFollowUp || followUpData;
     const basePayload = {
+      productId: formData.productId ? Number(formData.productId) : undefined,
       customerName: formData.customerName.trim() || undefined,
       customerType: formData.customerType || undefined,
       dob: formData.dob ? String(formData.dob).slice(0, 10) : undefined,
@@ -832,12 +876,22 @@ export default function CreateLead() {
       premisesType: formData.premisesType || undefined,
       occupiedBy: formData.occupiedBy?.trim() || undefined,
       constructionStatus: formData.constructionStatus || undefined,
-      propertyCategory: formData.propertyCategory || undefined,
-      propertyType: formData.propertyType
-        ? `${formData.propertyCategory} - ${formData.propertyType}`
-        : undefined,
-      requestedAmount: formData.propertyValue
-        ? String(formData.propertyValue)
+      propertyCategory:
+        isUnsecuredProduct &&
+        !formData.propertyValue &&
+        !formData.propertyAddress?.trim()
+          ? undefined
+          : formData.propertyCategory || undefined,
+      propertyType:
+        isUnsecuredProduct &&
+        !formData.propertyValue &&
+        !formData.propertyAddress?.trim()
+          ? undefined
+          : formData.propertyType
+            ? `${formData.propertyCategory} - ${formData.propertyType}`
+            : undefined,
+      requestedAmount: formData.requestedAmount
+        ? String(formData.requestedAmount)
         : "0",
       marketValue: formData.propertyValue
         ? Number(formData.propertyValue)
@@ -854,6 +908,7 @@ export default function CreateLead() {
 
     if (isPatchUpdate) {
       const allowedPatchFields = [
+        "productId",
         "customerName",
         "customerType",
         "constitution",
@@ -3024,9 +3079,20 @@ export default function CreateLead() {
 
     setCreatedApplicationId(Number(application.id || applicationId));
     setApplicationNumber(application.applicationNumber || "");
+    if (application.productId || application.product?.id) {
+      setExistingProduct({
+        id: Number(application.productId || application.product?.id),
+        name: application.productName || application.product?.name || "Product",
+        code: application.productCode || application.product?.code || "",
+      });
+    }
 
     setFormData((previous) => ({
       ...previous,
+      productId:
+        application.productId || application.product?.id
+          ? String(application.productId || application.product?.id)
+          : previous.productId || "",
 
       customerName:
         application.customerName ||
@@ -3292,6 +3358,11 @@ export default function CreateLead() {
 
       propertyType,
 
+      requestedAmount:
+        application.requestedAmount && Number(application.requestedAmount) > 0
+          ? String(application.requestedAmount)
+          : application.marketValue ?? profile.marketValue ?? "",
+
       propertyValue:
         application.marketValue ??
         application.propertyValue ??
@@ -3520,24 +3591,127 @@ export default function CreateLead() {
     return buildWorkflowTimeline(response?.data ?? response ?? {});
   }, [workflowQuery.data]);
 
-  const validateFullSubmission = () => {
+  const getStepErrors = (stepNum) => {
     const errors = [];
-    if (!formData.customerName.trim()) errors.push("Customer Name is required");
-    if (!/^[6-9]\d{9}$/.test(formData.mobileNumber.trim()))
-      errors.push("Valid Mobile number is required");
-    if (!formData.occupation) errors.push("Occupation is required");
-    if (!formData.propertyType?.trim())
-      errors.push("Property Type is required");
-    if (!formData.propertyValue) errors.push("Property Value is required");
-    if (!formData.propertyAddress.trim())
-      errors.push("Property Address is required");
-    if (!formData.city.trim()) errors.push("City is required");
-    if (!formData.state.trim()) errors.push("State is required");
-    if (!formData.pinCode.trim()) errors.push("PIN Code is required");
+    if (stepNum === 1) {
+      if (myProducts.length > 0 && !formData.productId) {
+        errors.push("Product selection is required");
+      }
+      const reqAmt = Number(formData.requestedAmount || 0);
+      if (!Number.isFinite(reqAmt) || reqAmt <= 0) {
+        errors.push("Requested Loan Amount must be greater than 0");
+      }
+      if (!formData.customerName.trim()) {
+        errors.push("Customer / Entity Name is required");
+      }
+      if (!formData.dob) {
+        errors.push("Date of Birth is required");
+      } else {
+        const dobDate = new Date(`${String(formData.dob).slice(0, 10)}T00:00:00`);
+        const today = new Date();
+        if (isNaN(dobDate.getTime()) || dobDate > today) {
+          errors.push("Date of Birth cannot be in the future");
+        } else {
+          let age = today.getFullYear() - dobDate.getFullYear();
+          const m = today.getMonth() - dobDate.getMonth();
+          if (m < 0 || (m === 0 && today.getDate() < dobDate.getDate())) age--;
+          if (age < 18) errors.push("Applicant must be at least 18 years old");
+        }
+      }
+      if (!/^[6-9]\d{9}$/.test(formData.mobileNumber.trim())) {
+        errors.push("Valid 10-digit Indian Mobile Number is required");
+      }
+      const emailVal = formData.emailId.trim();
+      if (!emailVal || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailVal)) {
+        errors.push("Valid Email Id is required");
+      }
+      const panVal = formData.panNumber.trim().toUpperCase();
+      if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panVal)) {
+        errors.push("Valid 10-character PAN (e.g. ABCDE1234F) is required");
+      }
+      const aadhaarVal = formData.aadhaarNumber.trim();
+      if (!/^\d{4}$|^\d{12}$/.test(aadhaarVal)) {
+        errors.push("Aadhaar last 4 digits is required");
+      }
+    }
 
-    if (errors.length) {
+    if (stepNum === 2) {
+      if (!formData.occupation) errors.push("Occupation is required");
+      const gstVal = formData.gstNumber.trim().toUpperCase();
+      if (gstVal && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(gstVal)) {
+        errors.push("Invalid GST Number format");
+      }
+      const resPin = formData.residencePincode.trim();
+      if (resPin && !/^\d{6}$/.test(resPin)) {
+        errors.push("Residence Pincode must be 6 digits");
+      }
+      for (const [label, val] of [
+        ["Monthly Income", formData.monthlyIncome],
+        ["Monthly Sales", formData.monthlySales],
+        ["Monthly Profit", formData.monthlyProfit],
+      ]) {
+        if (val !== "" && val !== null && val !== undefined && Number(val) < 0) {
+          errors.push(`${label} cannot be negative`);
+        }
+      }
+    }
+
+    if (stepNum === 4) {
+      const propPin = formData.pinCode.trim();
+      if (!isUnsecuredProduct) {
+        if (!formData.propertyType?.trim()) {
+          errors.push("Property Type is required");
+        }
+        const marketVal = Number(formData.propertyValue || 0);
+        if (!Number.isFinite(marketVal) || marketVal <= 0) {
+          errors.push("Property Market Value must be greater than 0");
+        }
+        if (!formData.propertyAddress.trim()) {
+          errors.push("Property Address is required");
+        }
+        if (!formData.city.trim()) errors.push("Property City is required");
+        if (!formData.state.trim()) errors.push("Property State is required");
+        if (!/^\d{6}$/.test(propPin)) {
+          errors.push("Valid 6-digit Property PIN Code is required");
+        }
+      } else if (propPin && !/^\d{6}$/.test(propPin)) {
+        errors.push("Property PIN Code must be 6 digits");
+      }
+      if (
+        formData.governmentValue !== "" &&
+        formData.governmentValue !== null &&
+        formData.governmentValue !== undefined &&
+        Number(formData.governmentValue) < 0
+      ) {
+        errors.push("Government Value cannot be negative");
+      }
+    }
+    return errors;
+  };
+
+  const handleNextStep = () => {
+    setMessage("");
+    const stepErrors = getStepErrors(currentStep);
+    if (stepErrors.length) {
       setMessageType("error");
-      setMessage(errors.join(", "));
+      setMessage(stepErrors.join(", "));
+      return;
+    }
+    setCurrentStep((prev) => Math.min(6, prev + 1));
+  };
+
+  const validateFullSubmission = () => {
+    const step1Errors = getStepErrors(1);
+    const step2Errors = getStepErrors(2);
+    const step4Errors = getStepErrors(4);
+    const allErrors = [...step1Errors, ...step2Errors, ...step4Errors];
+
+    if (allErrors.length) {
+      setMessageType("error");
+      setMessage(allErrors.join(", "));
+      if (step1Errors.length) setCurrentStep(1);
+      else if (step2Errors.length) setCurrentStep(2);
+      else if (step4Errors.length) setCurrentStep(4);
       return false;
     }
     return true;
@@ -3618,6 +3792,7 @@ export default function CreateLead() {
       const targetId =
         newApplicationId || createdApplicationId || applicationId;
 
+      let secondarySyncWarning = "";
       if (targetId) {
         try {
           await rmApi.saveCoApplicantsBulk(
@@ -3631,6 +3806,8 @@ export default function CreateLead() {
             "Co-applicant/contact person/family member synchronization failed during creation:",
             err,
           );
+          secondarySyncWarning =
+            " (Warning: some co-applicant/reference/family records failed to save — please verify Step 3.)";
         }
       }
       // --- END FIXED INTEGRATION ---
@@ -3640,8 +3817,10 @@ export default function CreateLead() {
         queryClient.invalidateQueries({ queryKey: ["rm-dashboard"] }),
       ]);
 
-      setMessageType("success");
-      setMessage("Draft entry and next follow-up saved successfully.");
+      setMessageType(secondarySyncWarning ? "error" : "success");
+      setMessage(
+        `Draft entry and next follow-up saved.${secondarySyncWarning}`,
+      );
       if (newApplicationId) {
         navigate(`/create-lead/${newApplicationId}`, { replace: true });
       } else {
@@ -3676,6 +3855,7 @@ export default function CreateLead() {
         createdApplicationId ||
         applicationId;
 
+      let secondarySyncWarning = "";
       if (targetId) {
         try {
           await rmApi.saveCoApplicantsBulk(
@@ -3689,6 +3869,8 @@ export default function CreateLead() {
             "Co-applicant/contact person/family member synchronization failed during update:",
             err,
           );
+          secondarySyncWarning =
+            " (Warning: some co-applicant/reference/family records failed to save — please verify Step 3.)";
         }
       }
       // --- END FIXED INTEGRATION ---
@@ -3701,8 +3883,10 @@ export default function CreateLead() {
         queryClient.invalidateQueries({ queryKey: ["rm-applications"] }),
         queryClient.invalidateQueries({ queryKey: ["rm-dashboard"] }),
       ]);
-      setMessageType("success");
-      setMessage("Draft and next follow-up updated successfully.");
+      setMessageType(secondarySyncWarning ? "error" : "success");
+      setMessage(
+        `Draft and next follow-up updated.${secondarySyncWarning}`,
+      );
     },
     onError: (error) => {
       setMessageType("error");
@@ -3719,7 +3903,7 @@ export default function CreateLead() {
     onSuccess: async () => {
       const idToInvalidate = createdApplicationId ?? applicationId;
 
-      // Save co-applicants + contact persons + family members on final submit as well
+      let secondarySyncWarning = "";
       try {
         if (idToInvalidate) {
           await rmApi.saveCoApplicantsBulk(
@@ -3734,6 +3918,8 @@ export default function CreateLead() {
           "Co-applicant/contact person/family member sync failed during submitDraft:",
           err,
         );
+        secondarySyncWarning =
+          " Lead submitted, but some co-applicant/reference/family entries failed to sync — please review Step 3.";
       }
 
       await Promise.all([
@@ -3743,8 +3929,10 @@ export default function CreateLead() {
           queryKey: ["rm-workflow", idToInvalidate],
         }),
       ]);
-      setMessageType("success");
-      setMessage("✓ Submitted successfully.");
+      setMessageType(secondarySyncWarning ? "error" : "success");
+      setMessage(
+        secondarySyncWarning || "✓ Submitted successfully.",
+      );
     },
     onError: (error) => {
       setMessageType("error");
@@ -3766,7 +3954,7 @@ export default function CreateLead() {
       nextValue = value.replace(/\D/g, "").slice(0, 4);
     } else if (name === "gstNumber") {
       nextValue = value.toUpperCase();
-    } else if (name === "residencePincode") {
+    } else if (name === "residencePincode" || name === "pinCode") {
       nextValue = value.replace(/\D/g, "").slice(0, 6);
     }
 
@@ -3826,6 +4014,12 @@ export default function CreateLead() {
       return;
     }
 
+    if (myProducts.length > 0 && !formData.productId) {
+      setMessageType("error");
+      setMessage("Please select a Product before saving draft.");
+      return;
+    }
+
     if (!formData.mobileNumber.trim()) {
       setMessageType("error");
       setMessage("Please enter Customer Mobile Number before saving draft.");
@@ -3875,7 +4069,7 @@ export default function CreateLead() {
     uploadCustomerPhotoMutation.isPending;
 
   return (
-    <div className="h-[calc(100vh-130px)] min-h-[520px] w-full bg-white rounded-2xl border border-slate-200/90 flex flex-col overflow-hidden shadow-xs antialiased">
+    <div className="min-h-[calc(100vh-130px)] md:h-[calc(100vh-130px)] md:min-h-[520px] w-full bg-white rounded-2xl border border-slate-200/90 flex flex-col overflow-hidden shadow-xs antialiased">
       {coApplicantOtpModal.open && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
           <div
@@ -4123,6 +4317,9 @@ export default function CreateLead() {
                 <Step1BasicInfo
                   formData={formData}
                   handleInputChange={handleInputChange}
+                  myProducts={myProducts}
+                  myProductsLoading={myProductsQuery.isLoading}
+                  existingProduct={existingProduct}
                   isApplicantPhotoUploaded={isApplicantPhotoUploaded}
                   handleViewApplicantPhoto={handleViewApplicantPhoto}
                   customerPhotoFile={customerPhotoFile}
@@ -4171,6 +4368,7 @@ export default function CreateLead() {
                   handleInputChange={handleInputChange}
                   handleCategoryChange={handleCategoryChange}
                   propertyTypeOptions={propertyTypeOptions}
+                  isUnsecuredProduct={isUnsecuredProduct}
                 />
               )}
 
@@ -4322,6 +4520,11 @@ export default function CreateLead() {
               {currentStep === 6 && (
                 <Step6ReviewSubmit
                   formData={formData}
+                  selectedProductName={
+                    selectedProduct
+                      ? `${selectedProduct.name} (${selectedProduct.code})`
+                      : ""
+                  }
                   setCurrentStep={setCurrentStep}
                   coApplicants={coApplicants}
                   contactPersons={contactPersons}
@@ -4369,6 +4572,7 @@ export default function CreateLead() {
             <CreateLeadFooter
               currentStep={currentStep}
               setCurrentStep={setCurrentStep}
+              onNextStep={handleNextStep}
               navigate={navigate}
               handleSaveDraft={handleSaveDraft}
               handleSubmitForReview={handleSubmitForReview}

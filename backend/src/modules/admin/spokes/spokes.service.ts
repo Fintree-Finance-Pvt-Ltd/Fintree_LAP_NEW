@@ -570,10 +570,10 @@ export class SpokesService {
           user.name,
 
         email:
-          user.email,
+          user.email ?? '',
 
         location:
-          user.location,
+          user.location ?? '',
       }))
       .sort((first, second) =>
         first.name.localeCompare(

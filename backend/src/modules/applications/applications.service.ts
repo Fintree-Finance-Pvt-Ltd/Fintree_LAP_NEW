@@ -18,6 +18,10 @@ import { AuditLog } from "../audit/entities/audit-log.entity";
 import { CustomerProfile } from "../customer-profiles/entities/customer-profile.entity";
 import { Document } from "../documents/entities/document.entity";
 import { DocumentsService } from "../documents/documents.service";
+import { HierarchyService } from "../hierarchy/hierarchy.service";
+import { Product } from "../products/entities/product.entity";
+import { User } from "../users/entities/user.entity";
+import { RoleCode } from "../../common/enums/role.enum";
 
 import { Visit } from "../visits/entities/visit.entity";
 import { WorkflowHistory } from "../workflow/entities/workflow-history.entity";
@@ -33,6 +37,8 @@ type MisReportQuery = {
   limit?: string | number;
   hubId?: string | number;
   spokeId?: string | number;
+  countryId?: string | number;
+  stateId?: string | number;
   fromDate?: string;
   toDate?: string;
   stage?: string;
@@ -56,6 +62,9 @@ type MisCaseRaw = {
   rmName: string | null;
   partnerId: string | number | null;
   partnerName: string | null;
+  productId: string | number | null;
+  productName: string | null;
+  productCode: string | null;
   spokeId: string | number | null;
   spoke: string | null;
   hubId: string | number | null;
@@ -93,9 +102,14 @@ export class ApplicationsService {
     private readonly workflowLogs: Repository<WorkflowLog>,
     @InjectRepository(CustomerProfile)
     private readonly profiles: Repository<CustomerProfile>,
+    @InjectRepository(Product)
+    private readonly products: Repository<Product>,
+    @InjectRepository(User)
+    private readonly users: Repository<User>,
     private readonly dataSource: DataSource,
     private readonly workflowTransitions: WorkflowTransitionService,
     private readonly documentsService: DocumentsService,
+    private readonly hierarchyService: HierarchyService,
   ) {}
 
   private isWorkflowLogAction(value: string): value is WorkflowLogAction {
@@ -108,7 +122,24 @@ export class ApplicationsService {
   //   return { data, meta: { total, page: query.page, limit: query.limit } };
   // }
 
-  async findAll(query: any = {}) {
+  private async getVisibleSalesUserIds(actor?: Actor): Promise<number[] | null> {
+    if (!actor?.id) return null;
+    const roles = (actor.roles ?? []).map((role) => String(role).toUpperCase());
+    const salesOnlyRoles = new Set<string>([
+      RoleCode.RM,
+      RoleCode.BM,
+      RoleCode.CLUSTER_MANAGER,
+      RoleCode.STATE_HEAD,
+    ]);
+    const hasGlobalOrBackofficeRole = roles.some((role) => !salesOnlyRoles.has(role));
+    if (hasGlobalOrBackofficeRole || !roles.length) {
+      return null;
+    }
+    const ids = await this.hierarchyService.getSubordinateIds(Number(actor.id), true);
+    return ids.length ? ids : [Number(actor.id)];
+  }
+
+  async findAll(query: any = {}, actor?: Actor) {
     const pageValue = Number.parseInt(String(query?.page ?? "1"), 10);
 
     const limitValue = Number.parseInt(String(query?.limit ?? "50"), 10);
@@ -120,14 +151,24 @@ export class ApplicationsService {
         ? Math.min(limitValue, 100)
         : 50;
 
-    const [data, total] = await this.applications.findAndCount({
-      relations: ["customerProfile"],
-      order: {
-        id: "DESC",
-      },
-      skip: (page - 1) * limit,
-      take: limit,
-    });
+    const visibleUserIds = await this.getVisibleSalesUserIds(actor);
+
+    const qb = this.applications
+      .createQueryBuilder("application")
+      .leftJoinAndSelect("application.customerProfile", "customerProfile")
+      .leftJoinAndSelect("application.product", "product")
+      .orderBy("application.id", "DESC")
+      .skip((page - 1) * limit)
+      .take(limit);
+
+    if (visibleUserIds) {
+      qb.andWhere(
+        "(application.createdBy IN (:...visibleUserIds) OR application.assignedTo IN (:...visibleUserIds))",
+        { visibleUserIds },
+      );
+    }
+
+    const [data, total] = await qb.getManyAndCount();
 
     return {
       data,
@@ -143,11 +184,12 @@ export class ApplicationsService {
    * Case-level MIS sourced from applications and customer_profiles.
    * Hub, Spoke and Partner are resolved through the user who created the case.
    */
-  async getMisReport(query: MisReportQuery = {}) {
+  async getMisReport(query: MisReportQuery = {}, actor?: Actor) {
     const page = this.positiveInt(query.page, 1);
     const limit = this.positiveInt(query.limit, 50, 100);
     const offset = (page - 1) * limit;
-    const baseQuery = this.buildMisQuery(query);
+    const visibleUserIds = await this.getVisibleSalesUserIds(actor);
+    const baseQuery = this.buildMisQuery(query, visibleUserIds);
 
     const caseQuery = baseQuery
       .clone()
@@ -168,6 +210,9 @@ export class ApplicationsService {
         "creator.name AS rmName",
         "partner.id AS partnerId",
         "partner.name AS partnerName",
+        "product.id AS productId",
+        "product.name AS productName",
+        "product.code AS productCode",
         "spoke.id AS spokeId",
         "spoke.name AS spoke",
         "hub.id AS hubId",
@@ -278,6 +323,9 @@ export class ApplicationsService {
             rmName: application.rmName || "Not Assigned",
             partnerId: this.nullableNumber(application.partnerId),
             partnerName: application.partnerName || null,
+            productId: this.nullableNumber(application.productId),
+            productName: application.productName || null,
+            productCode: application.productCode || null,
             createdAt: application.createdAt,
           };
         }),
@@ -293,6 +341,7 @@ export class ApplicationsService {
 
   private buildMisQuery(
     query: MisReportQuery,
+    visibleUserIds?: number[] | null,
   ): SelectQueryBuilder<Application> {
     const qb = this.applications
       .createQueryBuilder("application")
@@ -302,6 +351,7 @@ export class ApplicationsService {
         "profile.application_id = application.id",
       )
       .leftJoin("users", "creator", "creator.id = application.created_by")
+      .leftJoin("products", "product", "product.id = application.product_id")
       .leftJoin("partners", "partner", "partner.id = creator.partnerId")
       .leftJoin(
         "spokes",
@@ -319,12 +369,29 @@ export class ApplicationsService {
         "hub.id = COALESCE(spoke.hub_id, direct_hub.id)",
       );
 
+    if (visibleUserIds) {
+      qb.andWhere(
+        "(application.created_by IN (:...visibleUserIds) OR application.assigned_to IN (:...visibleUserIds))",
+        { visibleUserIds },
+      );
+    }
+
     const fromDate = this.text(query.fromDate);
     const toDate = this.text(query.toDate);
     const search = this.text(query.search);
     const stage = this.text(query.stage).toUpperCase();
     const hubId = Number(query.hubId);
     const spokeId = Number(query.spokeId);
+    const countryId = Number(query.countryId);
+    const stateId = Number(query.stateId);
+
+    if (Number.isInteger(countryId) && countryId > 0) {
+      qb.andWhere("creator.country_id = :countryId", { countryId });
+    }
+
+    if (Number.isInteger(stateId) && stateId > 0) {
+      qb.andWhere("creator.state_id = :stateId", { stateId });
+    }
 
     if (fromDate) {
       qb.andWhere("DATE(application.created_at) >= :fromDate", { fromDate });
@@ -397,28 +464,283 @@ export class ApplicationsService {
     }).format(value);
   }
 
-  async search(term: string) {
-    const where = term
-      ? [
-          { applicationNumber: Like(`%${term}%`) },
-          { customerName: Like(`%${term}%`) },
-          { mobile: Like(`%${term}%`) },
-          { pan: Like(`%${term}%`) },
-        ]
-      : [];
+  async search(term: string, actor?: Actor) {
+    const visibleUserIds = await this.getVisibleSalesUserIds(actor);
+    const qb = this.applications
+      .createQueryBuilder("application")
+      .leftJoinAndSelect("application.customerProfile", "customerProfile")
+      .leftJoinAndSelect("application.product", "product")
+      .orderBy("application.id", "DESC")
+      .take(25);
+
+    if (term) {
+      qb.andWhere(
+        "(application.applicationNumber LIKE :term OR application.customerName LIKE :term OR application.mobile LIKE :term OR application.pan LIKE :term)",
+        { term: `%${term}%` },
+      );
+    }
+
+    if (visibleUserIds) {
+      qb.andWhere(
+        "(application.createdBy IN (:...visibleUserIds) OR application.assignedTo IN (:...visibleUserIds))",
+        { visibleUserIds },
+      );
+    }
+
     return {
-      data: await this.applications.find({
-        where,
-        relations: ["customerProfile"],
-        order: { id: "DESC" },
-        take: 25,
-      }),
+      data: await qb.getMany(),
     };
   }
 
+  private async resolveAuthorizedProductId(
+    rawProductId: unknown,
+    actor?: Actor,
+    existingProductId?: number | null,
+  ): Promise<number | null> {
+    if (
+      rawProductId === undefined ||
+      rawProductId === null ||
+      rawProductId === ""
+    ) {
+      return existingProductId ?? null;
+    }
+
+    const productId = Number(rawProductId);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      throw new BadRequestException("Invalid productId.");
+    }
+
+    if (existingProductId && Number(existingProductId) === productId) {
+      return productId;
+    }
+
+    const product = await this.products.findOne({ where: { id: productId } });
+    if (!product || !product.isActive) {
+      throw new BadRequestException("Selected product is inactive or does not exist.");
+    }
+
+    if (actor?.id) {
+      const roles = (actor.roles ?? []).map((r) => String(r).toUpperCase());
+      if (!roles.includes(RoleCode.ADMIN)) {
+        const user = await this.users.findOne({
+          where: { id: Number(actor.id) },
+          relations: ["products"],
+        });
+        const assignedIds = (user?.products ?? [])
+          .filter((p) => p.isActive)
+          .map((p) => Number(p.id));
+        if (!assignedIds.includes(productId)) {
+          throw new ForbiddenException(
+            "You are not assigned to onboard leads for the selected product.",
+          );
+        }
+      }
+    }
+
+    return productId;
+  }
+
+  private async assertVisibleToActor(
+    application: Application,
+    actor?: Actor,
+    message = "You do not have permission to access or modify this application.",
+  ) {
+    const visibleUserIds = await this.getVisibleSalesUserIds(actor);
+    if (visibleUserIds) {
+      const canAccess =
+        visibleUserIds.includes(Number(application.createdBy)) ||
+        visibleUserIds.includes(Number(application.assignedTo));
+      if (!canAccess) {
+        throw new ForbiddenException(message);
+      }
+    }
+  }
+
+  private async isUnsecuredProduct(productId?: number | null): Promise<boolean> {
+    if (!productId) return false;
+    const product = await this.products.findOne({ where: { id: Number(productId) } });
+    if (!product) return false;
+    const code = String(product.code || "").toUpperCase();
+    const name = String(product.name || "").toLowerCase();
+    return code === "UBL" || name.includes("unsecured");
+  }
+
+  private async validateLeadPayload(
+    dto: any,
+    options: {
+      requireFull: boolean;
+      productId?: number | null;
+      excludeAppId?: number;
+    },
+  ) {
+    const errors: string[] = [];
+    const mobileRaw = String(dto?.mobile ?? "").replace(/\D/g, "");
+    const mobileTen = mobileRaw.length > 10 ? mobileRaw.slice(-10) : mobileRaw;
+    const pan = String(dto?.pan ?? "").trim().toUpperCase();
+    const email = String(dto?.email ?? "").trim();
+    const aadhaar = String(dto?.aadhaarNumber ?? "").trim();
+    const gst = String(dto?.gstNumber ?? dto?.gst_number ?? "").trim().toUpperCase();
+    const resPin = String(dto?.residencePincode ?? "").trim();
+    const propPin = String(dto?.propertyPincode ?? "").trim();
+
+    if (options.requireFull) {
+      if (!String(dto?.customerName ?? "").trim()) {
+        errors.push("Customer name is required");
+      }
+      if (!/^[6-9]\d{9}$/.test(mobileTen)) {
+        errors.push("Valid 10-digit Indian mobile number is required");
+      }
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        errors.push("Valid email address is required");
+      }
+      if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) {
+        errors.push("Valid 10-character PAN (e.g. ABCDE1234F) is required");
+      }
+      if (!/^\d{4}$|^\d{12}$/.test(aadhaar)) {
+        errors.push("Aadhaar last 4 digits (or 12 digits) is required");
+      }
+      const reqAmt = Number(dto?.requestedAmount ?? 0);
+      if (!Number.isFinite(reqAmt) || reqAmt <= 0) {
+        errors.push("Requested loan amount must be greater than 0");
+      }
+      if (!dto?.occupationType) {
+        errors.push("Occupation is required");
+      }
+    } else {
+      if (mobileRaw && (mobileRaw.length < 10 || mobileRaw.length > 15)) {
+        errors.push("Mobile number must contain 10 to 15 digits");
+      }
+      if (pan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) {
+        errors.push("Invalid PAN format (expected ABCDE1234F)");
+      }
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        errors.push("Invalid email format");
+      }
+    }
+
+    if (dto?.dob) {
+      const dobStr = String(dto.dob).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dobStr)) {
+        errors.push("Date of birth must be in YYYY-MM-DD format");
+      } else {
+        const dobDate = new Date(`${dobStr}T00:00:00Z`);
+        const today = new Date();
+        if (isNaN(dobDate.getTime()) || dobDate > today) {
+          errors.push("Date of birth cannot be in the future");
+        } else if (options.requireFull) {
+          let age = today.getUTCFullYear() - dobDate.getUTCFullYear();
+          const m = today.getUTCMonth() - dobDate.getUTCMonth();
+          if (m < 0 || (m === 0 && today.getUTCDate() < dobDate.getUTCDate())) {
+            age--;
+          }
+          if (age < 18) {
+            errors.push("Applicant must be at least 18 years old");
+          }
+        }
+      }
+    } else if (options.requireFull) {
+      errors.push("Date of birth is required");
+    }
+
+    if (gst && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(gst)) {
+      errors.push("Invalid GST number format");
+    }
+    if (resPin && !/^\d{6}$/.test(resPin)) {
+      errors.push("Residence pincode must be 6 digits");
+    }
+    if (propPin && !/^\d{6}$/.test(propPin)) {
+      errors.push("Property pincode must be 6 digits");
+    }
+
+    for (const [label, val] of [
+      ["Monthly income", dto?.monthlyIncome],
+      ["Monthly sales", dto?.monthlySales],
+      ["Monthly profit", dto?.monthlyProfit],
+      ["Market value", dto?.marketValue],
+      ["Government value", dto?.governmentValue],
+    ]) {
+      if (val !== undefined && val !== null && val !== "" && Number(val) < 0) {
+        errors.push(`${label} cannot be negative`);
+      }
+    }
+
+    if (options.requireFull) {
+      const unsecured = await this.isUnsecuredProduct(options.productId);
+      if (!unsecured) {
+        if (!String(dto?.propertyType ?? "").trim()) {
+          errors.push("Property type is required for secured loan products");
+        }
+        const marketVal = Number(dto?.marketValue ?? 0);
+        if (!Number.isFinite(marketVal) || marketVal <= 0) {
+          errors.push("Property market value must be greater than 0");
+        }
+        if (!String(dto?.propertyAddress ?? "").trim()) {
+          errors.push("Property address is required");
+        }
+        if (!String(dto?.propertyCity ?? "").trim()) {
+          errors.push("Property city is required");
+        }
+        if (!String(dto?.propertyState ?? "").trim()) {
+          errors.push("Property state is required");
+        }
+        if (!/^\d{6}$/.test(propPin)) {
+          errors.push("Valid 6-digit property pincode is required");
+        }
+      }
+    }
+
+    if (errors.length) {
+      throw new BadRequestException(errors.join(", "));
+    }
+
+    if (options.requireFull && (mobileTen || pan)) {
+      const terminalStatuses = [
+        ApplicationStatus.DRAFT,
+        ApplicationStatus.REJECTED,
+        ApplicationStatus.BM_REJECTED,
+        ApplicationStatus.CM_REJECTED,
+        ApplicationStatus.CREDIT_REJECTED,
+        ApplicationStatus.CREDIT_MAKER_REJECTED,
+        ApplicationStatus.CREDIT_CHECKER_REJECTED,
+        ApplicationStatus.VALUATION_REJECTED,
+        ApplicationStatus.LEGAL_REJECTED,
+        ApplicationStatus.SANCTION_REJECTED,
+        ApplicationStatus.DISBURSEMENT_REJECTED,
+        ApplicationStatus.OPS_MAKER_REJECTED,
+        ApplicationStatus.OPS_CHECKER_REJECTED,
+        ApplicationStatus.OPS_HEAD_REJECTED,
+        ApplicationStatus.CLOSED,
+        ApplicationStatus.LMS_CLOSED,
+        ApplicationStatus.COLLECTION_CLOSED,
+      ];
+      const dupQb = this.applications
+        .createQueryBuilder("app")
+        .where("app.status NOT IN (:...terminalStatuses)", { terminalStatuses })
+        .andWhere(
+          pan
+            ? "(app.mobile = :mobileTen OR UPPER(app.pan) = :pan)"
+            : "app.mobile = :mobileTen",
+          { mobileTen, pan },
+        );
+      if (options.excludeAppId) {
+        dupQb.andWhere("app.id != :excludeAppId", {
+          excludeAppId: Number(options.excludeAppId),
+        });
+      }
+      const duplicate = await dupQb.getOne();
+      if (duplicate) {
+        throw new BadRequestException(
+          `Duplicate active lead detected: ${duplicate.applicationNumber} already exists for this mobile or PAN.`,
+        );
+      }
+    }
+  }
+
   async create(dto: any, actor: Actor) {
+    const productId = await this.resolveAuthorizedProductId(dto.productId, actor);
     const entity = this.applications.create({
       ...dto,
+      productId,
       requestedAmount: dto.requestedAmount ?? "0",
       applicationNumber: "TEMP",
       createdBy: actor.id,
@@ -438,6 +760,15 @@ export class ApplicationsService {
         "customerName and mobile are required for draft",
       );
     }
+    const resolvedProductId = await this.resolveAuthorizedProductId(
+      dto.productId,
+      actor,
+    );
+    await this.validateLeadPayload(dto, {
+      requireFull: false,
+      productId: resolvedProductId,
+      excludeAppId: dto.applicationId ? Number(dto.applicationId) : undefined,
+    });
     return this.dataSource.transaction(async (manager) => {
       // If applicationId exists, ONLY UPDATE it (no duplicates).
       if (dto.applicationId) {
@@ -446,9 +777,17 @@ export class ApplicationsService {
           lock: { mode: "pessimistic_write" },
         });
         if (!existing) throw new NotFoundException("Application not found");
+        await this.assertVisibleToActor(existing, actor);
 
         existing.customerName = dto.customerName.trim();
         existing.mobile = dto.mobile.trim();
+        if (dto.productId !== undefined) {
+          existing.productId = await this.resolveAuthorizedProductId(
+            dto.productId,
+            actor,
+            existing.productId,
+          );
+        }
         if (dto.pan !== undefined) {
           const nextPan = dto.pan?.trim();
           existing.panVerified =
@@ -487,12 +826,12 @@ export class ApplicationsService {
         return { data: saved };
       }
 
-      // If a draft already exists for this mobile + customerName in DRAFT, reuse it.
-      // (Best-effort de-duplication in absence of a direct token->application mapping table.)
+      // If a draft already exists for this RM + mobile + customerName in DRAFT, reuse it.
       const existingDraft = await manager.findOne(Application, {
         where: {
           customerName: dto.customerName.trim(),
           mobile: dto.mobile.trim(),
+          createdBy: actor.id,
           status: ApplicationStatus.DRAFT,
           stage: ApplicationStage.RM,
         },
@@ -505,6 +844,7 @@ export class ApplicationsService {
           customerName: dto.customerName.trim(),
           mobile: dto.mobile.trim(),
           pan: dto.pan?.trim(),
+          productId: resolvedProductId,
           requestedAmount: dto.requestedAmount || "0",
           nextFollowUpDate: dto.nextFollowUpDate || undefined,
           applicationNumber: "TEMP",
@@ -584,6 +924,9 @@ export class ApplicationsService {
       if (dto.requestedAmount !== undefined) {
         existingDraft.requestedAmount = dto.requestedAmount || "0";
       }
+      if (dto.productId !== undefined && resolvedProductId !== null) {
+        existingDraft.productId = resolvedProductId;
+      }
       existingDraft.updatedBy = actor.id;
       existingDraft.stage = ApplicationStage.RM;
       existingDraft.status = ApplicationStatus.DRAFT;
@@ -613,25 +956,49 @@ export class ApplicationsService {
   }
 
   async submitDraft(applicationId: number, dto: any, actor: Actor) {
-    // Final submission validation is intentionally handled at the frontend.
-    // Backend here focuses on: correct status transition DRAFT -> LEAD_CREATED and persisting data.
-    // (We still guard the workflow transition itself.)
     return this.dataSource.transaction(async (manager) => {
       const application = await manager.findOne(Application, {
         where: { id: applicationId },
         lock: { mode: "pessimistic_write" },
       });
       if (!application) throw new NotFoundException("Application not found");
+      await this.assertVisibleToActor(application, actor);
       if (application.status !== ApplicationStatus.DRAFT)
         throw new BadRequestException("Application must be in DRAFT status");
 
       // ==========================================
       // 1. PREPARING APPLICATION UPDATE PAYLOAD
       // ==========================================
+      if (dto.productId !== undefined) {
+        application.productId = await this.resolveAuthorizedProductId(
+          dto.productId,
+          actor,
+          application.productId,
+        );
+      }
+      if (!application.productId) {
+        const actorUser = await this.users.findOne({
+          where: { id: Number(actor.id) },
+          relations: ["products"],
+        });
+        const activeAssigned = (actorUser?.products ?? []).filter((p) => p.isActive);
+        if (activeAssigned.length === 1) {
+          application.productId = Number(activeAssigned[0].id);
+        } else if (activeAssigned.length > 1) {
+          throw new BadRequestException("Please select a Product before submitting this lead.");
+        }
+      }
+
+      await this.validateLeadPayload(dto, {
+        requireFull: true,
+        productId: application.productId,
+        excludeAppId: applicationId,
+      });
+
       application.customerName = dto.customerName.trim();
       application.mobile = dto.mobile.trim();
       if (dto.pan !== undefined) {
-        const nextPan = dto.pan?.trim();
+        const nextPan = dto.pan?.trim().toUpperCase();
         application.panVerified =
           Boolean(application.panVerified) && nextPan === application.pan;
         application.pan = nextPan;
@@ -814,47 +1181,29 @@ export class ApplicationsService {
   }
 
   async submit(dto: any, actor: Actor) {
-    const errors: string[] = [];
-    if (!dto.customerName?.trim()) errors.push("customerName is required");
-    if (!dto.mobile?.trim()) errors.push("mobile is required");
-    if (!dto.pan?.trim()) errors.push("pan is required");
-    if (!dto.aadhaarNumber?.trim()) errors.push("aadhaarNumber is required");
-    if (!dto.requestedAmount) errors.push("requestedAmount is required");
-    if (!dto.occupationType) errors.push("occupationType is required");
-    if (!dto.monthlyIncome && dto.monthlyIncome !== 0)
-      errors.push("monthlyIncome is required");
-    if (!dto.propertyCategory?.trim())
-      errors.push("propertyCategory is required");
-    if (!dto.propertyType?.trim()) errors.push("propertyType is required");
-    if (!dto.marketValue && dto.marketValue !== 0)
-      errors.push("marketValue is required");
-    if (!dto.propertyAddress?.trim())
-      errors.push("propertyAddress is required");
-    if (!dto.propertyCity?.trim()) errors.push("propertyCity is required");
-    if (!dto.propertyState?.trim()) errors.push("propertyState is required");
-    if (!dto.propertyPincode?.trim())
-      errors.push("propertyPincode is required");
-    if (errors.length) throw new BadRequestException(errors.join(", "));
+    let productId = await this.resolveAuthorizedProductId(dto.productId, actor);
+    if (!productId && actor?.id) {
+      const actorUser = await this.users.findOne({
+        where: { id: Number(actor.id) },
+        relations: ["products"],
+      });
+      const activeAssigned = (actorUser?.products ?? []).filter((p) => p.isActive);
+      if (activeAssigned.length === 1) {
+        productId = Number(activeAssigned[0].id);
+      }
+    }
+
+    await this.validateLeadPayload(dto, {
+      requireFull: true,
+      productId,
+    });
 
     return this.dataSource.transaction(async (manager) => {
       const entity = manager.create(Application, {
         customerName: dto.customerName.trim(),
-        dob: dto.dob ? String(dto.dob).slice(0, 10) : undefined,
-        gender: dto.gender || undefined,
-        customerType: dto.customerType || undefined,
-        maritalStatus: dto.maritalStatus || undefined,
-        nationality: dto.nationality || undefined,
-        residenceAddressLine1: dto.residenceAddressLine1 || undefined,
-        residenceAddressLine2: dto.residenceAddressLine2 || undefined,
-        residenceLandmark: dto.residenceLandmark || undefined,
-        residenceCity: dto.residenceCity || undefined,
-        residenceDistrict: dto.residenceDistrict || undefined,
-        residenceState: dto.residenceState || undefined,
-        residencePincode: dto.residencePincode || undefined,
-        gramPanchayatOrCorporation: dto.gramPanchayatOrCorporation || dto.gramPanchayatCorporation || undefined,
-        residenceType: dto.residenceType || undefined,
+        productId,
         mobile: dto.mobile.trim(),
-        pan: dto.pan?.trim(),
+        pan: dto.pan?.trim().toUpperCase(),
         requestedAmount: dto.requestedAmount || "0",
         applicationNumber: "TEMP",
         status: ApplicationStatus.LEAD_CREATED,
@@ -1332,15 +1681,28 @@ export class ApplicationsService {
       };
     });
   }
-  async findOne(id: number) {
+  async findOne(id: number, actor?: Actor) {
     const application = await this.applications.findOne({
       where: {
         id,
       },
+      relations: ["product"],
     });
 
     if (!application) {
       throw new NotFoundException(`Application ${id} was not found.`);
+    }
+
+    const visibleUserIds = await this.getVisibleSalesUserIds(actor);
+    if (visibleUserIds) {
+      const canAccess =
+        visibleUserIds.includes(Number(application.createdBy)) ||
+        visibleUserIds.includes(Number(application.assignedTo));
+      if (!canAccess) {
+        throw new ForbiddenException(
+          "You do not have access to view this application.",
+        );
+      }
     }
 
     const customerProfile = await this.profiles.findOne({
@@ -1356,6 +1718,9 @@ export class ApplicationsService {
       return {
         data: {
           ...application,
+          productId: application.productId ? Number(application.productId) : null,
+          productName: application.product?.name ?? null,
+          productCode: application.product?.code ?? null,
 
           applicationId: Number(application.id),
 
@@ -1384,6 +1749,9 @@ export class ApplicationsService {
          * Main application fields.
          */
         ...application,
+        productId: application.productId ? Number(application.productId) : null,
+        productName: application.product?.name ?? null,
+        productCode: application.product?.code ?? null,
 
         /*
          * Customer profile fields available directly
@@ -1476,6 +1844,27 @@ export class ApplicationsService {
         if (!application) {
           throw new NotFoundException("Application not found");
         }
+        await this.assertVisibleToActor(application, actor);
+
+        const actorRoles = (actor?.roles ?? []).map((r) => String(r).toUpperCase());
+        const isOnlyRm =
+          actorRoles.includes(RoleCode.RM) &&
+          !actorRoles.some((r) => r !== RoleCode.RM);
+        if (isOnlyRm && application.stage !== ApplicationStage.RM) {
+          throw new ForbiddenException(
+            "Submitted cases beyond RM stage cannot be edited by RM.",
+          );
+        }
+
+        await this.validateLeadPayload(dto, {
+          requireFull: false,
+          productId:
+            dto.productId !== undefined
+              ? Number(dto.productId)
+              : application.productId,
+          excludeAppId: id,
+        });
+
         application.customerName = dto.customerName ?? application.customerName;
 
         application.mobile = dto.mobile ?? application.mobile;
@@ -1490,6 +1879,13 @@ export class ApplicationsService {
         }
         if (dto.nextFollowUpDate !== undefined) {
           application.nextFollowUpDate = dto.nextFollowUpDate;
+        }
+        if (dto.productId !== undefined) {
+          application.productId = await this.resolveAuthorizedProductId(
+            dto.productId,
+            actor,
+            application.productId,
+          );
         }
         application.updatedBy = actor.id;
 
@@ -1560,7 +1956,19 @@ export class ApplicationsService {
     }
   }
 
-  async remove(id: number) {
+  async remove(id: number, actor?: Actor) {
+    const application = await this.applications.findOne({ where: { id } });
+    if (!application) throw new NotFoundException("Application not found");
+    await this.assertVisibleToActor(application, actor);
+
+    const roles = (actor?.roles ?? []).map((r) => String(r).toUpperCase());
+    const isAdmin = roles.includes(RoleCode.ADMIN);
+    if (!isAdmin && application.status !== ApplicationStatus.DRAFT) {
+      throw new BadRequestException(
+        "Only draft applications can be deleted.",
+      );
+    }
+
     const result = await this.applications.delete(id);
     if (!result.affected) throw new NotFoundException("Application not found");
     return { data: null, message: "Application deleted" };
@@ -1571,7 +1979,7 @@ export class ApplicationsService {
     body: Record<string, any>,
     actor: Actor,
   ) {
-    await this.findOne(applicationId);
+    await this.findOne(applicationId, actor);
 
     const visit = await this.visits.save(
       this.visits.create({
@@ -1587,7 +1995,8 @@ export class ApplicationsService {
     };
   }
 
-  async listVisits(applicationId: number) {
+  async listVisits(applicationId: number, actor?: Actor) {
+    await this.findOne(applicationId, actor);
     return {
       data: await this.visits.find({
         where: { applicationId },
@@ -1602,7 +2011,7 @@ export class ApplicationsService {
     file: Express.Multer.File,
     actor: Actor,
   ) {
-    await this.findOne(applicationId);
+    await this.findOne(applicationId, actor);
     const document = await this.documents.save(
       this.documents.create({
         applicationId,
@@ -1621,11 +2030,8 @@ export class ApplicationsService {
     return { data: document };
   }
 
-  // async listDocuments(applicationId: number) {
-  //   return { data: await this.documents.find({ where: { applicationId }, order: { id: 'DESC' } }) };
-  // }
-
-  async listDocuments(applicationId: number) {
+  async listDocuments(applicationId: number, actor?: Actor) {
+    await this.findOne(applicationId, actor);
     return this.documentsService.findAllByApplication(applicationId);
   }
 
@@ -1648,7 +2054,8 @@ export class ApplicationsService {
     });
   }
 
-  async workflowHistory(applicationId: number) {
+  async workflowHistory(applicationId: number, actor?: Actor) {
+    await this.findOne(applicationId, actor);
     return {
       data: await this.history.find({
         where: { applicationId },
@@ -1657,7 +2064,8 @@ export class ApplicationsService {
     };
   }
 
-  async workflowStatus(applicationId: number) {
+  async workflowStatus(applicationId: number, actor?: Actor) {
+    await this.findOne(applicationId, actor);
     const logs = await this.workflowLogs.find({
       where: {
         applicationId,
@@ -1709,6 +2117,7 @@ export class ApplicationsService {
     if (!application) {
       throw new NotFoundException("Application not found");
     }
+    await this.assertVisibleToActor(application, actor);
 
     if (!this.isWorkflowLogAction(dto.action)) {
       throw new BadRequestException(
@@ -1739,6 +2148,7 @@ export class ApplicationsService {
       "monthlyProfit",
       "annualIncome",
       "marketValue",
+      "governmentValue",
       "distressValue",
       "averageBalance",
       "foir",
@@ -1748,7 +2158,11 @@ export class ApplicationsService {
       "recommendedAmount",
       "recommendedRoi",
     ]) {
-      if (copy[key] !== undefined) copy[key] = String(copy[key]);
+      if (copy[key] !== undefined && copy[key] !== null && copy[key] !== "") {
+        copy[key] = String(copy[key]);
+      } else if (copy[key] === "") {
+        delete copy[key];
+      }
     }
     return copy;
   }
@@ -1848,5 +2262,132 @@ export class ApplicationsService {
       followUpNotes: dto.followUpNotes || undefined,
       followUpStatus: dto.followUpStatus || undefined,
     };
+  }
+
+  async reassignLeads(
+    dto: {
+      fromRmId: number;
+      toRmId: number;
+      applicationIds?: number[];
+      reason?: string;
+    },
+    actor: Actor,
+  ) {
+    const fromRmId = Number(dto.fromRmId);
+    const toRmId = Number(dto.toRmId);
+
+    if (!fromRmId || !toRmId || fromRmId === toRmId) {
+      throw new BadRequestException(
+        "Source RM and target RM must be valid and different.",
+      );
+    }
+
+    const actorRoles = (actor?.roles ?? []).map((r) => String(r).toUpperCase());
+    const isAdmin = actorRoles.includes(RoleCode.ADMIN);
+
+    if (!isAdmin) {
+      const subtree = await this.hierarchyService.getSubordinateIds(
+        Number(actor.id),
+        true,
+      );
+      if (!subtree.includes(fromRmId) || !subtree.includes(toRmId)) {
+        throw new ForbiddenException(
+          "You can only transfer leads between RMs in your reporting hierarchy.",
+        );
+      }
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      const targetUserRows: Array<{
+        id: number;
+        name: string;
+        isActive: number | boolean;
+        reporting_to: number | null;
+      }> = await manager.query(
+        `SELECT id, name, isActive, reporting_to FROM users WHERE id = ? LIMIT 1`,
+        [toRmId],
+      );
+
+      const targetRm = targetUserRows[0];
+      if (!targetRm || !targetRm.isActive) {
+        throw new NotFoundException(
+          "Target RM was not found or is inactive.",
+        );
+      }
+
+      const sourceRows: Array<{ id: number; name: string }> =
+        await manager.query(`SELECT id, name FROM users WHERE id = ? LIMIT 1`, [
+          fromRmId,
+        ]);
+      if (!sourceRows.length) {
+        throw new NotFoundException("Source RM was not found.");
+      }
+
+      const qb = manager
+        .createQueryBuilder(Application, "app")
+        .where("app.createdBy = :fromRmId", { fromRmId })
+        .andWhere("app.status NOT IN (:...terminalStatuses)", {
+          terminalStatuses: [
+            ApplicationStatus.REJECTED,
+            ApplicationStatus.DISBURSED,
+            ApplicationStatus.CLOSED,
+          ],
+        });
+
+      if (dto.applicationIds?.length) {
+        qb.andWhere("app.id IN (:...ids)", { ids: dto.applicationIds });
+      }
+
+      const apps = await qb.getMany();
+      const ids = apps.map((a) => Number(a.id));
+
+      if (ids.length > 0) {
+        await manager
+          .createQueryBuilder()
+          .update(Application)
+          .set({ createdBy: toRmId, updatedBy: Number(actor.id) })
+          .where("id IN (:...ids)", { ids })
+          .execute();
+
+        // Also update assignedTo when the application is currently assigned to the outgoing RM (RM stage)
+        await manager
+          .createQueryBuilder()
+          .update(Application)
+          .set({ assignedTo: toRmId, updatedBy: Number(actor.id) })
+          .where("id IN (:...ids)", { ids })
+          .andWhere("assignedTo = :fromRmId", { fromRmId })
+          .execute();
+      }
+
+      await manager.save(
+        AuditLog,
+        manager.create(AuditLog, {
+          action: "LEADS_REASSIGNED",
+          entityName: "applications",
+          entityId: ids[0] ?? undefined,
+          createdBy: Number(actor.id),
+          snapshot: {
+            fromRmId,
+            fromRmName: sourceRows[0].name,
+            toRmId,
+            toRmName: targetRm.name,
+            transferredCount: ids.length,
+            applicationIds: ids,
+            reason: dto.reason?.trim() || null,
+          },
+        }),
+      );
+
+      return {
+        success: true,
+        message: `Transferred ${ids.length} lead(s) from ${sourceRows[0].name} to ${targetRm.name}.`,
+        data: {
+          fromRmId,
+          toRmId,
+          transferredCount: ids.length,
+          applicationIds: ids,
+        },
+      };
+    });
   }
 }

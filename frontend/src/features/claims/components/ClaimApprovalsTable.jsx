@@ -73,6 +73,7 @@ export default function ClaimApprovalsTable({
   // onMonthChange,
   isLoading,
   onRefresh,
+  canManagePayment = false,
 }) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
@@ -153,6 +154,7 @@ export default function ClaimApprovalsTable({
       if (search.trim()) {
         const q = search.toLowerCase();
         const userName = claim.user?.name?.toLowerCase() || "";
+        const userMobile = claim.user?.mobile?.toLowerCase() || "";
         const userEmail = claim.user?.email?.toLowerCase() || "";
         const title = claim.title?.toLowerCase() || "";
         const claimNo = claim.claimNumber?.toLowerCase() || "";
@@ -162,6 +164,7 @@ export default function ClaimApprovalsTable({
 
         return (
           userName.includes(q) ||
+          userMobile.includes(q) ||
           userEmail.includes(q) ||
           title.includes(q) ||
           claimNo.includes(q) ||
@@ -373,6 +376,7 @@ export default function ClaimApprovalsTable({
             Disbursed
           </span>
         );
+      case "PROCESSING":
       case "IN_PROCESS":
         return (
           <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] font-medium text-slate-700">
@@ -496,7 +500,7 @@ export default function ClaimApprovalsTable({
               >
                 <option value="ALL">All Payment Statuses</option>
                 <option value="UNPAID">Unpaid / Pending Payout</option>
-                <option value="IN_PROCESS">In Process</option>
+                <option value="PROCESSING">Processing</option>
                 <option value="PAID">Disbursed / Paid</option>
               </select>
             </div>
@@ -598,8 +602,127 @@ export default function ClaimApprovalsTable({
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+          <>
+            {/* Mobile-First Cards (< md) */}
+            <div className="space-y-3 p-3 md:hidden">
+              {filteredClaims.map((claim) => {
+                const catMeta = CATEGORY_META[claim.category] || CATEGORY_META.OTHER;
+                const isSelected = selectedIds.includes(claim.id);
+                const isPending = claim.status === "PENDING";
+                const empName = claim.user?.name || "Employee";
+                const empContact = claim.user?.mobile || claim.user?.email || "—";
+
+                return (
+                  <div
+                    key={`mobile-${claim.id}`}
+                    className={`rounded-2xl border p-4 shadow-2xs transition ${
+                      isSelected
+                        ? "border-blue-400 bg-blue-50/40"
+                        : "border-slate-200 bg-white"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        {isPending && (
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelectClaim(claim.id)}
+                            className="mt-1 h-4 w-4 shrink-0 rounded border-slate-300 text-blue-600"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setInspectingClaim(claim)}
+                              className="font-mono text-xs font-black text-blue-600 hover:underline"
+                            >
+                              {claim.claimNumber}
+                            </button>
+                            <span className="text-[11px] font-semibold text-slate-500">
+                              {catMeta.icon} {catMeta.label}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 truncate text-sm font-bold text-slate-900">
+                            {claim.title}
+                          </p>
+                          <p className="text-xs font-medium text-slate-600">
+                            {empName} • {empContact}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        {getStatusBadge(claim.status)}
+                        {getPaymentBadge(claim.paymentStatus)}
+                      </div>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 text-xs">
+                      <div>
+                        <span className="block text-[10px] font-bold uppercase text-slate-400">
+                          Amount
+                        </span>
+                        <span className="font-mono text-sm font-black text-slate-900">
+                          ₹{Number(claim.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] font-bold uppercase text-slate-400">
+                          Expense Date
+                        </span>
+                        <span className="font-semibold text-slate-700">{claim.expenseDate}</span>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+                      {claim.receiptUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedReceiptClaim(claim)}
+                          className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-bold text-blue-700"
+                        >
+                          <FiFileText className="h-3.5 w-3.5" />
+                          Bill
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setInspectingClaim(claim)}
+                        className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700"
+                      >
+                        <FiEye className="h-3.5 w-3.5" />
+                        Details &amp; Audit
+                      </button>
+                      {isPending && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenAction(claim, "approve")}
+                            className="flex h-10 flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white"
+                          >
+                            <FiCheck className="h-3.5 w-3.5" />
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenAction(claim, "reject")}
+                            className="flex h-10 flex-1 items-center justify-center gap-1 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white"
+                          >
+                            <FiX className="h-3.5 w-3.5" />
+                            Reject
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table (>= md) */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                   <th className="px-4 py-3.5 w-10">
@@ -661,7 +784,7 @@ export default function ClaimApprovalsTable({
                               {empName}
                             </div>
                             <div className="text-[10px] text-slate-500 truncate">
-                              {empEmail || "—"}
+                              {claim.user?.mobile || empEmail || "—"}
                             </div>
                           </div>
                         </div>
@@ -796,6 +919,7 @@ export default function ClaimApprovalsTable({
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 
@@ -1047,6 +1171,7 @@ export default function ClaimApprovalsTable({
           claim={inspectingClaim}
           onRefresh={onRefresh}
           isAdmin={true}
+          canManagePayment={canManagePayment}
         />
       )}
 

@@ -46,11 +46,35 @@ async function bootstrap() {
 );
 
   app.use(cookieParser());
+  const configuredOrigins = [
+    config.get<string>("FRONTEND_URL"),
+    config.get<string>("SANDBOX_URL"),
+  ]
+    .filter(Boolean)
+    .flatMap((value) => String(value).split(","))
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  const devOrigins =
+    config.get<string>("NODE_ENV") !== "production"
+      ? [
+          "http://localhost:5173",
+          "http://127.0.0.1:5173",
+          "http://localhost:3000",
+          "http://127.0.0.1:3000",
+        ]
+      : [];
+
+  const allowedOrigins = new Set([...configuredOrigins, ...devOrigins]);
+
   app.enableCors({
-    origin: [
-      config.get<string>("FRONTEND_URL"),
-      config.get<string>("SANDBOX_URL"),
-    ].filter(Boolean) as string[],
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.has(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error(`Origin ${origin} not allowed by CORS`));
+    },
     credentials: true,
     optionsSuccessStatus: 204,
   });

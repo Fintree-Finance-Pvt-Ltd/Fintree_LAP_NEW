@@ -26,13 +26,16 @@ import {
   FaRupeeSign,
   FaUniversity,
   FaHandshake,
+  FaBoxOpen,
   FaBuilding,
   FaSitemap,
   FaTachometerAlt,
   FaClock,
   FaCalendarCheck,
   FaFileInvoiceDollar,
+  FaLockOpen,
 } from "react-icons/fa";
+import { Building2 } from "lucide-react";
 import { useAuth } from "../../hooks/useAuth";
 
 const rolesConfig = {
@@ -106,20 +109,69 @@ const rolesConfig = {
           Icon: FaHandshake,
         },
         {
+          to: "/admin/products",
+          label: "Products",
+          Icon: FaBoxOpen,
+        },
+        {
           to: "/admin/hub",
           label: "Hub",
           Icon: FaBuilding,
         },
         {
-          to: "/admin/spokes",
-          label: "Spokes",
+          to: "/admin/hierarchy",
+          label: "Sales Hierarchy",
           Icon: FaSitemap,
+        },
+        {
+          to: "/unlock-approvals",
+          label: "Unlock Approvals",
+          Icon: FaLockOpen,
+        },
+        {
+          to: "/audit",
+          label: "Audit Trail",
+          Icon: FaHistory,
         },
         {
           to: "/payment-management",
           label: "Payment Management",
           Icon: FaCreditCard,
         },
+      ],
+    },
+  ],
+
+  STATE_HEAD: [
+    {
+      category: "PRIMARY",
+      items: [{ to: "/manager-dashboard", label: "My Work", Icon: FaBriefcase }],
+    },
+    {
+      category: "MODULES",
+      items: [
+        { to: "/admin/hierarchy", label: "My Team & Hierarchy", Icon: FaSitemap },
+        { to: "/my-leads", label: "Team Leads", Icon: FaFileAlt },
+        { to: "/bmReview", label: "BM Pending Cases", Icon: FaBriefcase },
+        { to: "/unlock-approvals", label: "Unlock Approvals", Icon: FaLockOpen },
+        { to: "/audit", label: "Audit Trail", Icon: FaHistory },
+      ],
+    },
+  ],
+
+  CLUSTER_MANAGER: [
+    {
+      category: "PRIMARY",
+      items: [{ to: "/manager-dashboard", label: "My Work", Icon: FaBriefcase }],
+    },
+    {
+      category: "MODULES",
+      items: [
+        { to: "/admin/hierarchy", label: "My Team & Hierarchy", Icon: FaSitemap },
+        { to: "/my-leads", label: "Cluster Leads", Icon: FaFileAlt },
+        { to: "/bmReview", label: "BM Pending Cases", Icon: FaBriefcase },
+        { to: "/unlock-approvals", label: "Unlock Approvals", Icon: FaLockOpen },
+        { to: "/audit", label: "Audit Trail", Icon: FaHistory },
       ],
     },
   ],
@@ -148,6 +200,7 @@ const rolesConfig = {
           label: "Payment Management",
           Icon: FaCreditCard,
         },
+        { to: "/unlock-approvals", label: "Unlock Approvals", Icon: FaLockOpen },
         { to: "/submit-bm", label: "Submit to CM", Icon: FaPaperPlane },
       ],
     },
@@ -546,6 +599,8 @@ export function useSidebarNav() {
       const roleKeysInOrder = [
         "RM",
         "BM",
+        "CLUSTER_MANAGER",
+        "STATE_HEAD",
         "ADMIN",
         "CM",
         "CREDIT_MAKER",
@@ -586,10 +641,10 @@ export function SidebarNavLinks({ onNavigate }) {
   const { allowedGroups, location, currentRoleAccessTab } = useSidebarNav();
 
   return (
-    <nav className="flex-1 space-y-6">
+    <nav className="flex-1 space-y-5">
       {allowedGroups.map((group) => (
         <div key={group.category} className="space-y-1">
-          <div className="mb-2 px-3 text-[10px] font-bold uppercase tracking-widest text-slate-500">
+          <div className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
             {group.displayCategory || group.category}
           </div>
 
@@ -606,15 +661,30 @@ export function SidebarNavLinks({ onNavigate }) {
 
                 const itemIsActive = tab ? roleAccessActive : isActive;
 
-                return `flex items-center gap-3.5 rounded-xl px-4 py-3 text-sm font-medium transition-all duration-200 ${
+                return `flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13.5px] font-medium transition-colors duration-150 ${
                   itemIsActive
-                    ? "border-l-4 border-cyan-400 bg-gradient-to-r from-blue-600 to-indigo-600 font-semibold text-white shadow-lg shadow-blue-600/10"
-                    : "hover:bg-white/5 hover:text-slate-200"
+                    ? "bg-[#2563eb] font-semibold text-white shadow-sm"
+                    : "text-slate-300/90 hover:bg-white/[0.06] hover:text-white"
                 }`;
               }}
             >
-              <Icon className="shrink-0 text-base opacity-80" />
-              <span className="truncate">{label}</span>
+              {({ isActive }) => {
+                const roleAccessActive =
+                  tab &&
+                  location.pathname === "/roles-access" &&
+                  currentRoleAccessTab === tab;
+                const itemIsActive = tab ? roleAccessActive : isActive;
+                return (
+                  <>
+                    <Icon
+                      className={`shrink-0 text-[15px] ${
+                        itemIsActive ? "text-white" : "text-slate-400"
+                      }`}
+                    />
+                    <span className="truncate">{label}</span>
+                  </>
+                );
+              }}
             </NavLink>
           ))}
         </div>
@@ -623,17 +693,33 @@ export function SidebarNavLinks({ onNavigate }) {
   );
 }
 
-export default function Sidebar() {
+export function SidebarBrandHeader() {
+  const { user } = useAuth();
+  const roles = normalizeRoles(user);
+  const primaryRole = roles[0] ? roles[0].replace(/_/g, " ") : "User";
+  const displayName = user?.name || user?.fullName || "Workspace";
+
   return (
-    <aside className="sidebar-scroll hidden h-screen w-64 shrink-0 select-none flex-col overflow-y-auto border-r border-slate-800/40 bg-[#0b1426] p-5 text-slate-400 lg:flex lg:w-72">
-      <div className="mb-8 px-2">
-        <div className="bg-gradient-to-r from-white to-slate-300 bg-clip-text text-xl font-bold tracking-wider text-transparent text-white">
+    <div className="mb-6 flex items-center gap-3 px-1">
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#2563eb] text-white shadow-sm">
+        <Building2 className="h-[18px] w-[18px]" />
+      </div>
+      <div className="min-w-0">
+        <div className="truncate text-[15px] font-bold tracking-tight text-white">
           Fintree LAP
         </div>
-        <div className="mt-1 text-[10px] font-bold uppercase tracking-widest text-cyan-500">
-          LOS • LMS PORTAL
+        <div className="truncate text-[11px] font-medium text-slate-400">
+          {displayName} - {primaryRole}
         </div>
       </div>
+    </div>
+  );
+}
+
+export default function Sidebar() {
+  return (
+    <aside className="sidebar-scroll hidden h-screen w-60 shrink-0 select-none flex-col overflow-y-auto border-r border-slate-800/80 bg-[#0f172a] p-4 text-slate-300 lg:flex lg:w-64">
+      <SidebarBrandHeader />
       <SidebarNavLinks />
     </aside>
   );

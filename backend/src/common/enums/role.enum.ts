@@ -1,5 +1,7 @@
 export enum RoleCode {
   ADMIN = 'ADMIN',
+  STATE_HEAD = 'STATE_HEAD',
+  CLUSTER_MANAGER = 'CLUSTER_MANAGER',
   RM = 'RM',
   BM = 'BM',
   CM = 'CM',

@@ -8,7 +8,9 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { DataSource } from "typeorm";
+import { RoleCode } from "../../common/enums/role.enum";
 import { Actor } from "../applications/applications.service";
+import { HierarchyService } from "../hierarchy/hierarchy.service";
 
 @Injectable()
 export class BmReviewsService {
@@ -18,6 +20,7 @@ export class BmReviewsService {
 
   constructor(
     private readonly dataSource: DataSource,
+    private readonly hierarchyService: HierarchyService,
   ) { }
 
   /**
@@ -121,6 +124,7 @@ export class BmReviewsService {
         SELECT
           id,
           name,
+          mobile,
           email,
           location
         FROM users
@@ -136,14 +140,32 @@ export class BmReviewsService {
       );
     }
 
-    const bmLocation = String(
-      bmRows[0]?.location ?? '',
-    ).trim();
+    const actorRoles: string[] = Array.isArray(actor?.roles)
+      ? actor.roles.map((r: string) => String(r).toUpperCase())
+      : [];
+    const isAdmin = actorRoles.includes(RoleCode.ADMIN);
 
-    if (!bmLocation) {
-      throw new BadRequestException(
-        'No location is assigned to this Branch Manager.',
-      );
+    const bmLocation = String(bmRows[0]?.location ?? '').trim();
+    const teamIds = isAdmin
+      ? []
+      : await this.hierarchyService.getSubordinateIds(bmUserId, true);
+
+    let whereFilter = '1 = 1';
+    let params: any[] = [];
+
+    if (!isAdmin) {
+      const subordinateOnlyIds = teamIds.filter((id: number) => id !== bmUserId);
+      if (subordinateOnlyIds.length > 0) {
+        const placeholders = teamIds.map(() => '?').join(', ');
+        whereFilter = `(a.assigned_to = ? OR a.created_by IN (${placeholders}))`;
+        params = [bmUserId, ...teamIds];
+      } else if (bmLocation) {
+        whereFilter = `(a.assigned_to = ? OR LOWER(TRIM(rm.location)) = LOWER(TRIM(?)))`;
+        params = [bmUserId, bmLocation];
+      } else {
+        whereFilter = `a.assigned_to = ?`;
+        params = [bmUserId];
+      }
     }
 
     const rows = await this.dataSource.query(
@@ -163,18 +185,18 @@ export class BmReviewsService {
           a.created_at AS createdAt,
           a.updated_at AS updatedAt,
           rm.name AS rmName,
+          rm.mobile AS rmMobile,
           rm.email AS rmEmail,
           rm.location AS rmLocation
         FROM applications a
-        INNER JOIN users rm
+        LEFT JOIN users rm
           ON rm.id = a.created_by
         WHERE a.stage = 'BM'
           AND a.status = 'BM_PENDING'
-          AND LOWER(TRIM(rm.location)) =
-              LOWER(TRIM(?))
+          AND ${whereFilter}
         ORDER BY a.updated_at DESC
       `,
-      [bmLocation],
+      params,
     );
 
     return rows.map((row: Record<string, any>) => ({
@@ -203,6 +225,7 @@ export class BmReviewsService {
           : null,
 
       rmName: row.rmName ?? null,
+      rmMobile: row.rmMobile ?? null,
       rmEmail: row.rmEmail ?? null,
       rmLocation: row.rmLocation ?? null,
       createdAt: row.createdAt,
@@ -210,7 +233,7 @@ export class BmReviewsService {
     }));
   } catch (error) {
     this.logger.error(
-      'Unable to fetch location-based BM review queue',
+      'Unable to fetch hierarchy-based BM review queue',
       error instanceof Error
         ? error.stack
         : String(error),
@@ -229,10 +252,26 @@ export class BmReviewsService {
   }
 }
 
-  async getChargesApprovedToBm() {
+  async getChargesApprovedToBm(actor?: any) {
     try {
-      const rows =
-        await this.dataSource.query(`
+      const userId = Number(actor?.id);
+      const actorRoles: string[] = Array.isArray(actor?.roles)
+        ? actor.roles.map((r: string) => String(r).toUpperCase())
+        : [];
+      const isAdmin = !userId || actorRoles.includes(RoleCode.ADMIN);
+
+      let whereFilter = '1 = 1';
+      let params: any[] = [];
+
+      if (!isAdmin) {
+        const teamIds = await this.hierarchyService.getSubordinateIds(userId, true);
+        const placeholders = teamIds.map(() => '?').join(', ');
+        whereFilter = `(app.assigned_to = ? OR app.created_by IN (${placeholders}))`;
+        params = [userId, ...teamIds];
+      }
+
+      const rows = await this.dataSource.query(
+        `
           SELECT
             a.id,
             a.charge_name AS chargeName,
@@ -242,21 +281,22 @@ export class BmReviewsService {
             a.gst_rate AS gstRate,
             a.gst_amount,
             a.gross_amount,
-            a.paid_amount ,
+            a.paid_amount,
             a.waiver_amount,
             a.schedule_status,
             a.created_at AS createdAt,
             a.updated_at AS updatedAt
           FROM charges_receipts a
-
           INNER JOIN applications app
-          ON app.id = a.application_id
-
+            ON app.id = a.application_id
           WHERE
             a.required_stage = 'At Login'
             AND a.schedule_status = 'submitted'
+            AND ${whereFilter}
           ORDER BY a.updated_at DESC
-        `);
+        `,
+        params,
+      );
 
       return rows.map(
         (row: Record<string, any>) => ({
@@ -320,7 +360,7 @@ export class BmReviewsService {
     }
   }
 
-  async approveCharge(chargeId: number) {
+  async approveCharge(chargeId: number, _actor?: any) {
     const result = await this.dataSource.query(
       `
       UPDATE charges_receipts
@@ -342,10 +382,26 @@ export class BmReviewsService {
   }
 
 
-  async getApprovedToBmCases() {
+  async getApprovedToBmCases(actor?: any) {
     try {
-      const rows =
-        await this.dataSource.query(`
+      const userId = Number(actor?.id);
+      const actorRoles: string[] = Array.isArray(actor?.roles)
+        ? actor.roles.map((r: string) => String(r).toUpperCase())
+        : [];
+      const isAdmin = !userId || actorRoles.includes(RoleCode.ADMIN);
+
+      let whereFilter = '1 = 1';
+      let params: any[] = [];
+
+      if (!isAdmin) {
+        const teamIds = await this.hierarchyService.getSubordinateIds(userId, true);
+        const placeholders = teamIds.map(() => '?').join(', ');
+        whereFilter = `(a.assigned_to = ? OR a.created_by IN (${placeholders}))`;
+        params = [userId, ...teamIds];
+      }
+
+      const rows = await this.dataSource.query(
+        `
           SELECT
             a.id,
             a.application_number AS applicationNumber,
@@ -363,8 +419,11 @@ export class BmReviewsService {
           WHERE
             a.stage = 'BM'
             AND a.status = 'BM_APPROVED'
+            AND ${whereFilter}
           ORDER BY a.updated_at DESC
-        `);
+        `,
+        params,
+      );
 
       return rows.map(
         (row: Record<string, any>) => ({

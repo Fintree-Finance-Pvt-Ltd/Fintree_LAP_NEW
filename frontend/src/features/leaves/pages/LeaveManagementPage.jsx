@@ -58,18 +58,24 @@ export default function LeaveManagementPage() {
       .filter(Boolean);
   }, [user]);
 
-  const isAdmin = useMemo(() => {
-    if (user?.email && user.email.toLowerCase().includes("admin")) return true;
-    return userRoles.includes("ADMIN");
-  }, [userRoles, user?.email]);
+  const isAdmin = useMemo(() => userRoles.includes("ADMIN"), [userRoles]);
+
+  const canApprove = useMemo(
+    () =>
+      isAdmin ||
+      userRoles.includes("STATE_HEAD") ||
+      userRoles.includes("CLUSTER_MANAGER") ||
+      userRoles.includes("BM"),
+    [isAdmin, userRoles],
+  );
 
   useEffect(() => {
-    if (isAdmin) {
+    if (canApprove) {
       setActiveTab("approvals");
     } else {
       setActiveTab("my");
     }
-  }, [isAdmin]);
+  }, [canApprove]);
 
   const loadData = async () => {
     setLoading(true);
@@ -79,7 +85,7 @@ export default function LeaveManagementPage() {
         leavesApi.getStats(),
       ];
 
-      if (isAdmin) {
+      if (canApprove) {
         promises.push(leavesApi.getAllLeaves({ limit: 300 }));
       }
 
@@ -97,7 +103,7 @@ export default function LeaveManagementPage() {
         setStats(raw);
       }
 
-      if (isAdmin && results[2] && results[2].status === "fulfilled") {
+      if (canApprove && results[2] && results[2].status === "fulfilled") {
         const raw =
           results[2].value?.data?.data ?? results[2].value?.data ?? [];
         setAllLeaves(Array.isArray(raw) ? raw : []);
@@ -111,7 +117,7 @@ export default function LeaveManagementPage() {
 
   useEffect(() => {
     loadData();
-  }, [isAdmin]);
+  }, [canApprove]);
 
   const pendingApprovalsCount = useMemo(() => {
     return allLeaves.filter((l) => l.status === "PENDING").length;
@@ -119,7 +125,7 @@ export default function LeaveManagementPage() {
 
   // Compute dynamic stats based on tab
   const currentStats = useMemo(() => {
-    if (isAdmin && activeTab === "approvals") {
+    if (canApprove && activeTab === "approvals") {
       const pending = allLeaves.filter((l) => l.status === "PENDING").length;
       const approved = allLeaves.filter((l) => l.status === "APPROVED").length;
       const rejected = allLeaves.filter((l) => l.status === "REJECTED").length;
@@ -151,7 +157,7 @@ export default function LeaveManagementPage() {
         stats.totalApprovedDays ?? Math.round(totalApprovedDays * 10) / 10,
       isOrgLevel: false,
     };
-  }, [isAdmin, activeTab, allLeaves, myLeaves, stats]);
+  }, [canApprove, activeTab, allLeaves, myLeaves, stats]);
 
   // Current calendar year (dynamically fetched)
   const currentYear = useMemo(() => new Date().getFullYear(), []);
@@ -337,20 +343,20 @@ export default function LeaveManagementPage() {
         </div>
       </div>
 
-      {/* Admin Tab Switcher */}
-      {isAdmin && (
-        <div className="flex items-center gap-2 border-b border-slate-200">
+      {/* Manager / Admin Tab Switcher */}
+      {canApprove && (
+        <div className="flex items-center gap-2 overflow-x-auto border-b border-slate-200">
           <button
             type="button"
             onClick={() => setActiveTab("approvals")}
-            className={`flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-bold transition cursor-pointer ${
+            className={`flex shrink-0 items-center gap-2 border-b-2 px-4 py-3 text-xs font-bold transition cursor-pointer ${
               activeTab === "approvals"
                 ? "border-blue-600 text-blue-600"
                 : "border-transparent text-slate-500 hover:text-slate-800"
             }`}
           >
             <FiUserCheck className="h-4 w-4" />
-            <span>Admin Approvals Queue</span>
+            <span>{isAdmin ? "Admin Approvals Queue" : "Team Approvals Queue"}</span>
             {pendingApprovalsCount > 0 && (
               <span className="rounded-full bg-amber-500 px-2 py-0.2 text-[10px] font-bold text-white shadow-2xs">
                 {pendingApprovalsCount}
@@ -361,7 +367,7 @@ export default function LeaveManagementPage() {
           <button
             type="button"
             onClick={() => setActiveTab("my")}
-            className={`flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-bold transition cursor-pointer ${
+            className={`flex shrink-0 items-center gap-2 border-b-2 px-4 py-3 text-xs font-bold transition cursor-pointer ${
               activeTab === "my"
                 ? "border-blue-600 text-blue-600"
                 : "border-transparent text-slate-500 hover:text-slate-800"
@@ -377,7 +383,7 @@ export default function LeaveManagementPage() {
       )}
 
       {/* Annual Leave Quotas & Balances (Shown for Personal Leaves) */}
-      {(!isAdmin || activeTab === "my") && (
+      {(!canApprove || activeTab === "my") && (
         <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <div className="flex items-center gap-2.5">
@@ -502,7 +508,7 @@ export default function LeaveManagementPage() {
       )}
 
       {/* Main Tab Content */}
-      {activeTab === "approvals" && isAdmin ? (
+      {activeTab === "approvals" && canApprove ? (
         <LeaveApprovalsTable
           leaves={allLeaves}
           isLoading={loading}

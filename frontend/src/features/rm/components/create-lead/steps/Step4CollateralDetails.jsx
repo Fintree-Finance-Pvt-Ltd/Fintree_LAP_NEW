@@ -16,12 +16,18 @@ export default function Step4CollateralDetails({
   handleInputChange,
   handleCategoryChange,
   propertyTypeOptions,
+  isUnsecuredProduct = false,
 }) {
   return (
     <div className="space-y-6">
+      {isUnsecuredProduct && (
+        <div className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-semibold text-blue-800">
+          Unsecured product selected (no collateral required). You may leave property details blank or add optional details if available.
+        </div>
+      )}
       <Section
         icon={getStepIcon(4, "h-5 w-5")}
-        title="Property Details (LAP / Mortgage)"
+        title={isUnsecuredProduct ? "Property Details (Optional for Unsecured Loan)" : "Property Details (LAP / Mortgage)"}
       >
         <Field label="Property Owner Name">
           <input
@@ -69,7 +75,7 @@ export default function Step4CollateralDetails({
         </Field>
 
         <Field
-          label="Market Value *"
+          label={isUnsecuredProduct ? "Market Value" : "Market Value *"}
           name="propertyValue"
           type="number"
           min="0"
@@ -102,7 +108,7 @@ export default function Step4CollateralDetails({
           </Select>
         </Field>
 
-        <Field label="Property Type *">
+        <Field label={isUnsecuredProduct ? "Property Type" : "Property Type *"}>
           <Select
             name="propertyType"
             value={formData.propertyType}

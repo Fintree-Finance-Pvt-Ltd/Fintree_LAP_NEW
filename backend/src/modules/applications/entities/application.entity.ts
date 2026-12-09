@@ -3,6 +3,8 @@ import {
   CreateDateColumn,
   Entity,
   Index,
+  JoinColumn,
+  ManyToOne,
   OneToMany,
   OneToOne,
   PrimaryGeneratedColumn,
@@ -20,6 +22,7 @@ import { Document } from "../../documents/entities/document.entity";
 import { Workflow } from "../../workflow/entities/workflow.entity";
 import { ChargesReceipt } from "../../charges-receipts/entities/charges-receipt.entity";
 import { KycVerificationStatus } from "../../varification/entities/kyc-verification-status.entity";
+import { Product } from "../../products/entities/product.entity";
 
 @Entity("applications")
 export class Application {
@@ -41,6 +44,19 @@ export class Application {
 
   @Column({ name: "pan_verified", default: false })
   panVerified: boolean;
+
+  @Index("IDX_applications_product_id")
+  @Column({
+    name: "product_id",
+    type: "bigint",
+    unsigned: true,
+    nullable: true,
+  })
+  productId?: number | null;
+
+  @ManyToOne(() => Product, { nullable: true, onDelete: "SET NULL" })
+  @JoinColumn({ name: "product_id" })
+  product?: Product | null;
 
   @Column({
     name: "requested_amount",

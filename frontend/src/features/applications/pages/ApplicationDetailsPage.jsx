@@ -384,6 +384,18 @@ export default function ApplicationDetailsPage() {
                       {formatLabel(application.status)}
                     </strong>
                   </span>
+
+                  {(application.productName || application.product?.name) && (
+                    <span className="rounded-lg bg-indigo-50 border border-indigo-200 px-3 py-1.5 text-xs font-medium text-indigo-700">
+                      Product:{" "}
+                      <strong className="font-bold">
+                        {application.productName || application.product?.name}
+                        {(application.productCode || application.product?.code)
+                          ? ` (${application.productCode || application.product?.code})`
+                          : ""}
+                      </strong>
+                    </span>
+                  )}
                 </div>
               </div>
 

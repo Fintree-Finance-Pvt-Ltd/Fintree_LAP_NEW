@@ -22,14 +22,9 @@ export class BmController {
 
   // GET /api/bm-reviews/queue
   @Get("queue")
-  async getSubmittedToBmCases(
-    @Req() request: Request & {
-    user?: {
-      id?: number | string;
-    };
-  },) {
+  async getSubmittedToBmCases(@CurrentUser() user: Actor) {
     const applications =
-      await this.bmReviewsService.getSubmittedToBmCases(request.user,);
+      await this.bmReviewsService.getSubmittedToBmCases(user);
 
     return {
       success: true,
@@ -39,9 +34,9 @@ export class BmController {
 
 
   @Get("approved")
-  async getApprovedToBmCases() {
+  async getApprovedToBmCases(@CurrentUser() user: Actor) {
     const applications =
-      await this.bmReviewsService.getApprovedToBmCases();
+      await this.bmReviewsService.getApprovedToBmCases(user);
 
     return {
       success: true,
@@ -51,9 +46,9 @@ export class BmController {
 
 
   @Get("charges-approved")
-  async getChargesApproved() {
+  async getChargesApproved(@CurrentUser() user: Actor) {
     const charges =
-      await this.bmReviewsService.getChargesApprovedToBm();
+      await this.bmReviewsService.getChargesApprovedToBm(user);
 
     return {
       success: true,
@@ -65,8 +60,9 @@ export class BmController {
   @Post('approve-charge/:chargeId')
   async approveCharge(
     @Param('chargeId', ParseIntPipe) chargeId: number,
+    @CurrentUser() user: Actor,
   ) {
-    return this.bmReviewsService.approveCharge(chargeId);
+    return this.bmReviewsService.approveCharge(chargeId, user);
   }
 
 

@@ -4,740 +4,545 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-
-import {
-  InjectRepository,
-} from "@nestjs/typeorm";
-
-import {
-  Repository,
-} from "typeorm";
-
+import { InjectRepository } from "@nestjs/typeorm";
+import { In, Repository } from "typeorm";
 import * as bcrypt from "bcrypt";
 
 import { User } from "./entities/user.entity";
 import { Role } from "../roles/entities/role.entity";
-import { Partner, PartnerStatus } from '../partners/entities/partner.entity';
+import { Partner, PartnerStatus } from "../partners/entities/partner.entity";
+import { Product } from "../products/entities/product.entity";
+import { AuditLog } from "../audit/entities/audit-log.entity";
+import { HierarchyService } from "../hierarchy/hierarchy.service";
+import { CreateUserDto, UpdateUserDto } from "./dto/user.dto";
 
-interface CreateUserPayload {
-  name: string;
-  email: string;
-  password: string;
-  role: string;
-  location: string;
-  partnerId: number;
-}
-
-interface UpdateUserPayload {
-  name: string;
-  email: string;
-  roleId: number;
-  location: string;
-  password?: string;
+export function normalizeMobileNumber(raw?: string | null): string {
+  const digits = String(raw ?? "").replace(/[^\d]/g, "");
+  if (digits.length < 10 || digits.length > 15) {
+    throw new BadRequestException("Mobile number must contain 10 to 15 digits.");
+  }
+  return digits;
 }
 
 @Injectable()
 export class UsersService {
   constructor(
     @InjectRepository(User)
-    private readonly userRepository:
-      Repository<User>,
+    private readonly userRepository: Repository<User>,
 
     @InjectRepository(Role)
-    private readonly roleRepository:
-      Repository<Role>,
+    private readonly roleRepository: Repository<Role>,
 
     @InjectRepository(Partner)
-    private readonly partnerRepository:
-      Repository<Partner>,
-  ) { }
+    private readonly partnerRepository: Repository<Partner>,
 
-  /*
-   * Fetch all active users with their assigned roles.
-   *
-   * Password hash is never selected or returned.
-   */
-  async findAll() {
-    const users =
-      await this.userRepository
-        .createQueryBuilder("user")
-        .leftJoinAndSelect(
-          "user.roles",
-          "role",
-        )
-        .select([
-          "user.id",
-          "user.name",
-          "user.email",
-          "user.location",
-          "user.isActive",
-          "role.id",
-          "role.name",
-        ])
-        .where(
-          "user.isActive = :isActive",
-          {
-            isActive: true,
-          },
-        )
-        .orderBy(
-          "user.id",
-          "DESC",
-        )
-        .getMany();
+    @InjectRepository(Product)
+    private readonly productRepository: Repository<Product>,
 
-    return users.map((user) =>
-      this.formatUser(user),
-    );
+    private readonly hierarchyService: HierarchyService,
+  ) {}
+
+  private async resolveProducts(
+    productIds?: number[],
+    repo: Repository<Product> = this.productRepository,
+  ): Promise<Product[]> {
+    const cleanIds = [
+      ...new Set(
+        (productIds ?? [])
+          .map((id) => Number(id))
+          .filter((id) => Number.isInteger(id) && id > 0),
+      ),
+    ];
+    if (!cleanIds.length) return [];
+
+    const found = await repo.find({
+      where: { id: In(cleanIds), isActive: true },
+      order: { name: "ASC" },
+    });
+
+    if (found.length !== cleanIds.length) {
+      throw new NotFoundException("One or more selected active products were not found.");
+    }
+
+    return found;
   }
 
-  /*
-   * Existing access-list method.
-   *
-   * Inactive/deleted users are excluded.
-   */
+  async findAll(includeInactive = false) {
+    const qb = this.userRepository
+      .createQueryBuilder("user")
+      .leftJoinAndSelect("user.roles", "role")
+      .leftJoinAndSelect("user.country", "country")
+      .leftJoinAndSelect("user.state", "state")
+      .leftJoinAndSelect("user.manager", "manager")
+      .leftJoinAndSelect("manager.roles", "managerRole")
+      .leftJoinAndSelect("user.products", "product")
+      .orderBy("user.id", "DESC");
+
+    if (!includeInactive) {
+      qb.where("user.isActive = :isActive", { isActive: true });
+    }
+
+    const users = await qb.getMany();
+    return users.map((user) => this.formatUser(user));
+  }
+
   async getAccessList() {
-    const users =
-      await this.userRepository.find({
-        select: {
-          id: true,
-          name: true,
-          email: true,
-        },
+    const users = await this.userRepository.find({
+      relations: ["roles", "country", "state", "manager", "manager.roles", "products"],
+      where: { isActive: true },
+      order: { name: "ASC" },
+    });
 
-        where: {
-          isActive: true,
-        },
-
-        order: {
-          name: "ASC",
-        },
-      });
-
-    return users.map((user) => ({
-      id: Number(user.id),
-      name: user.name,
-      email: user.email,
-    }));
+    return users.map((user) => this.formatUser(user));
   }
 
-  /*
-   * Existing create-user method.
-   */
-  async createUser(
-    payload: CreateUserPayload,
-  ) {
-    const name =
-      payload.name?.trim();
+  async createUser(payload: CreateUserDto) {
+    const name = payload.name?.trim();
+    const mobile = normalizeMobileNumber(payload.mobile);
+    const email = payload.email?.trim().toLowerCase() || null;
+    const password = payload.password;
+    const location = payload.location?.trim() || null;
+    const partnerId = payload.partnerId ? Number(payload.partnerId) : null;
 
-    const email =
-      payload.email
-        ?.trim()
-        .toLowerCase();
-
-    const password =
-      payload.password;
-
-    const roleName =
-      payload.role?.trim();
-
-    const location =
-      payload.location?.trim();
-
-    const partnerId =
-      Number(payload.partnerId);
-
-    if (
-      !name ||
-      !email ||
-      !password ||
-      !roleName ||
-      !location ||
-      !Number.isInteger(partnerId) ||
-      partnerId <= 0
-    ) {
-      throw new BadRequestException(
-        'Name, email, password, role, location and partner are required.',
-      );
+    if (!name || !password) {
+      throw new BadRequestException("Name, mobile number and password are required.");
     }
 
     if (password.length < 8) {
-      throw new BadRequestException(
-        'Password must contain at least 8 characters.',
-      );
+      throw new BadRequestException("Password must contain at least 8 characters.");
     }
 
-    const existingUser =
-      await this.userRepository
-        .createQueryBuilder('user')
-        .where(
-          'LOWER(TRIM(user.email)) = LOWER(:email)',
-          {
-            email,
-          },
-        )
+    const existingByMobile = await this.userRepository.findOne({
+      where: { mobile },
+    });
+    if (existingByMobile) {
+      throw new ConflictException("A user with this mobile number already exists.");
+    }
+
+    if (email) {
+      const existingByEmail = await this.userRepository
+        .createQueryBuilder("user")
+        .where("LOWER(TRIM(user.email)) = LOWER(:email)", { email })
         .getOne();
 
-    if (existingUser) {
-      throw new ConflictException(
-        'A user with this email already exists.',
-      );
+      if (existingByEmail) {
+        throw new ConflictException("A user with this email already exists.");
+      }
     }
 
-    const selectedRole =
-      await this.roleRepository.findOne({
-        where: {
-          name: roleName,
-        },
-      });
-
+    const selectedRole = await this.resolveRole(payload.roleId, payload.role);
     if (!selectedRole) {
-      throw new NotFoundException(
-        `Role "${roleName}" was not found.`,
-      );
+      throw new NotFoundException("Selected role was not found.");
     }
 
-    /*
-     * Validate that the selected Partner exists
-     * and is active before storing its ID.
-     */
-    const selectedPartner =
-      await this.partnerRepository.findOne({
-        where: {
-          id: partnerId,
-          status: PartnerStatus.ACTIVE,
-        },
+    let selectedPartner: Partner | null = null;
+    if (partnerId) {
+      selectedPartner = await this.partnerRepository.findOne({
+        where: { id: partnerId, status: PartnerStatus.ACTIVE },
       });
-
-    if (!selectedPartner) {
-      throw new NotFoundException(
-        'Selected active partner was not found.',
-      );
+      if (!selectedPartner) {
+        throw new NotFoundException("Selected active partner was not found.");
+      }
     }
 
-    /*
-     * The frontend sends the plain password.
-     * Only the bcrypt hash is stored.
-     */
-    const passwordHash =
-      await bcrypt.hash(
-        password,
-        12,
-      );
+    const hierarchy = await this.hierarchyService.validateHierarchyAssignment({
+      roleCode: selectedRole.code,
+      countryId: payload.countryId,
+      stateId: payload.stateId,
+      reportingTo: payload.reportingTo,
+    });
 
-    const newUser =
-      this.userRepository.create({
-        name,
-        email,
-        passwordHash,
-        location,
-        partnerId:
-          Number(selectedPartner.id),
-        isActive: true,
-        roles: [
-          selectedRole,
-        ],
-      });
+    const selectedProducts = await this.resolveProducts(payload.productIds);
 
-    const savedUser =
-      await this.userRepository.save(
-        newUser,
-      );
+    const passwordHash = await bcrypt.hash(password, 12);
 
-    const createdUser =
-      await this.userRepository.findOne({
-        where: {
-          id: savedUser.id,
-        },
-        relations: {
-          roles: true,
-        },
-      });
+    const newUser = this.userRepository.create({
+      name,
+      mobile,
+      email,
+      passwordHash,
+      location: location ?? null,
+      partnerId: selectedPartner ? Number(selectedPartner.id) : null,
+      countryId: hierarchy.countryId,
+      stateId: hierarchy.stateId,
+      reportingTo: hierarchy.reportingTo,
+      isActive: true,
+      roles: [selectedRole],
+      products: selectedProducts,
+    });
+
+    const savedUser = await this.userRepository.save(newUser);
+
+    const createdUser = await this.userRepository.findOne({
+      where: { id: savedUser.id },
+      relations: ["roles", "country", "state", "manager", "manager.roles", "products"],
+    });
 
     if (!createdUser) {
-      throw new NotFoundException(
-        'Created user could not be loaded.',
-      );
+      throw new NotFoundException("Created user could not be loaded.");
     }
 
     return {
-      ...this.formatUser(
-        createdUser,
-      ),
-
-      partner: {
-        id: Number(
-          selectedPartner.id,
-        ),
-        name:
-          selectedPartner.name,
-        code:
-          selectedPartner.code,
-      },
+      ...this.formatUser(createdUser),
+      ...(selectedPartner
+        ? {
+            partner: {
+              id: Number(selectedPartner.id),
+              name: selectedPartner.name,
+              code: selectedPartner.code,
+            },
+          }
+        : {}),
     };
   }
 
-  /*
-   * Update user information and assigned role.
-   *
-   * The operation runs in one transaction because
-   * both users and user_roles may be updated.
-   */
-  async updateUser(
-    userId: number,
-    payload: UpdateUserPayload,
-  ) {
-    const name =
-      payload.name?.trim();
-
+  async updateUser(userId: number, payload: UpdateUserDto, actorId?: number) {
+    const name = payload.name?.trim();
     const email =
-      payload.email
-        ?.trim()
-        .toLowerCase();
-
+      payload.email === undefined
+        ? undefined
+        : payload.email?.trim().toLowerCase() || null;
     const location =
-      payload.location?.trim();
+      payload.location === undefined
+        ? undefined
+        : payload.location?.trim() || null;
+    const roleId = Number(payload.roleId);
+    const password = payload.password?.trim();
 
-    const roleId =
-      Number(payload.roleId);
-
-    const password =
-      payload.password?.trim();
-
-    if (
-      !name ||
-      !email ||
-      !location ||
-      !Number.isInteger(roleId) ||
-      roleId <= 0
-    ) {
-      throw new BadRequestException(
-        "Name, email, role and location are required.",
-      );
+    if (!name || !Number.isInteger(roleId) || roleId <= 0) {
+      throw new BadRequestException("Name and role are required.");
     }
 
-    return this.userRepository
-      .manager
-      .transaction(
-        async (manager) => {
-          const userRepository =
-            manager.getRepository(User);
+    return this.userRepository.manager.transaction(async (manager) => {
+      const userRepository = manager.getRepository(User);
+      const roleRepository = manager.getRepository(Role);
 
-          const roleRepository =
-            manager.getRepository(Role);
+      const user = await userRepository.findOne({
+        where: { id: userId },
+        relations: { roles: true, products: true },
+      });
 
-          /*
-           * Load the user with the existing role
-           * relation so TypeORM can update user_roles.
-           */
-          const user =
-            await userRepository.findOne({
-              where: {
-                id: userId,
-              },
+      if (!user) {
+        throw new NotFoundException("User not found.");
+      }
 
-              relations: {
-                roles: true,
-              },
-            });
+      if (!user.isActive) {
+        throw new BadRequestException("Inactive users cannot be updated.");
+      }
 
-          if (!user) {
-            throw new NotFoundException(
-              "User not found.",
-            );
+      const nextMobile = payload.mobile
+        ? normalizeMobileNumber(payload.mobile)
+        : user.mobile;
+
+      if (nextMobile !== user.mobile) {
+        const duplicateMobileUser = await userRepository
+          .createQueryBuilder("existingUser")
+          .select(["existingUser.id"])
+          .where("existingUser.mobile = :mobile", { mobile: nextMobile })
+          .andWhere("existingUser.id != :userId", { userId })
+          .getOne();
+
+        if (duplicateMobileUser) {
+          throw new ConflictException("A user with this mobile number already exists.");
+        }
+      }
+
+      const nextEmail = email === undefined ? user.email ?? null : email;
+
+      if (nextEmail) {
+        const duplicateEmailUser = await userRepository
+          .createQueryBuilder("existingUser")
+          .select(["existingUser.id"])
+          .where("LOWER(existingUser.email) = LOWER(:email)", { email: nextEmail })
+          .andWhere("existingUser.id != :userId", { userId })
+          .getOne();
+
+        if (duplicateEmailUser) {
+          throw new ConflictException("A user with this email already exists.");
+        }
+      }
+
+      const selectedRole = await roleRepository.findOne({ where: { id: roleId } });
+      if (!selectedRole) {
+        throw new NotFoundException("Selected role was not found.");
+      }
+
+      const hierarchy = await this.hierarchyService.validateHierarchyAssignment({
+        userId,
+        roleCode: selectedRole.code,
+        countryId:
+          payload.countryId !== undefined ? payload.countryId : user.countryId,
+        stateId: payload.stateId !== undefined ? payload.stateId : user.stateId,
+        reportingTo:
+          payload.reportingTo !== undefined
+            ? payload.reportingTo
+            : user.reportingTo,
+      });
+
+      if (payload.partnerId !== undefined) {
+        if (payload.partnerId) {
+          const selectedPartner = await manager.getRepository(Partner).findOne({
+            where: { id: Number(payload.partnerId), status: PartnerStatus.ACTIVE },
+          });
+          if (!selectedPartner) {
+            throw new NotFoundException("Selected active partner was not found.");
           }
+          user.partnerId = Number(selectedPartner.id);
+        } else {
+          user.partnerId = null;
+        }
+      }
 
-          if (!user.isActive) {
-            throw new BadRequestException(
-              "Inactive users cannot be updated.",
-            );
-          }
+      const previousReportingTo = user.reportingTo ? Number(user.reportingTo) : null;
 
-          /*
-           * Check whether another user already uses
-           * the submitted email address.
-           */
-          const duplicateEmailUser =
-            await userRepository
-              .createQueryBuilder(
-                "existingUser",
-              )
-              .select([
-                "existingUser.id",
-              ])
-              .where(
-                "LOWER(existingUser.email) = LOWER(:email)",
-                {
-                  email,
-                },
-              )
-              .andWhere(
-                "existingUser.id != :userId",
-                {
-                  userId,
-                },
-              )
-              .getOne();
+      user.name = name;
+      user.mobile = nextMobile;
+      user.email = nextEmail;
+      if (location !== undefined) {
+        user.location = location;
+      }
+      user.countryId = hierarchy.countryId;
+      user.stateId = hierarchy.stateId;
+      user.reportingTo = hierarchy.reportingTo;
+      user.roles = [selectedRole];
+      if (payload.productIds !== undefined) {
+        user.products = await this.resolveProducts(
+          payload.productIds,
+          manager.getRepository(Product),
+        );
+      }
+      if (actorId) {
+        user.updatedBy = actorId;
+      }
 
-          if (duplicateEmailUser) {
-            throw new ConflictException(
-              "A user with this email already exists.",
-            );
-          }
+      if (password) {
+        user.passwordHash = await bcrypt.hash(password, 12);
+      }
 
-          const selectedRole =
-            await roleRepository.findOne({
-              where: {
-                id: roleId,
-              },
-            });
+      await userRepository.save(user);
 
-          if (!selectedRole) {
-            throw new NotFoundException(
-              "Selected role was not found.",
-            );
-          }
+      if (previousReportingTo !== hierarchy.reportingTo) {
+        await manager.getRepository(AuditLog).save(
+          manager.getRepository(AuditLog).create({
+            action: "REPORTING_MANAGER_CHANGED",
+            entityName: "users",
+            entityId: Number(userId),
+            createdBy: actorId ?? Number(userId),
+            snapshot: {
+              userId: Number(userId),
+              userName: user.name,
+              previousReportingTo,
+              newReportingTo: hierarchy.reportingTo,
+            },
+          }),
+        );
+      }
 
-          user.name = name;
-          user.email = email;
-          user.location = location;
+      const updatedUser = await userRepository.findOne({
+        where: { id: userId },
+        relations: ["roles", "country", "state", "manager", "manager.roles", "products"],
+      });
 
-          /*
-           * Replace the current assigned role.
-           *
-           * Existing create-user logic assigns one
-           * role, so update follows the same logic.
-           */
-          user.roles = [
-            selectedRole,
-          ];
+      if (!updatedUser) {
+        throw new NotFoundException("Updated user could not be loaded.");
+      }
 
-          /*
-           * Only update the password when the admin
-           * entered a new password.
-           */
-          if (password) {
-            user.passwordHash =
-              await bcrypt.hash(
-                password,
-                12,
-              );
-          }
-
-          await userRepository.save(
-            user,
-          );
-
-          /*
-           * Reload user with role relation to return
-           * a clean response.
-           */
-          const updatedUser =
-            await userRepository.findOne({
-              where: {
-                id: userId,
-              },
-
-              relations: {
-                roles: true,
-              },
-            });
-
-          if (!updatedUser) {
-            throw new NotFoundException(
-              "Updated user could not be loaded.",
-            );
-          }
-
-          return this.formatUser(
-            updatedUser,
-          );
-        },
-      );
+      return this.formatUser(updatedUser);
+    });
   }
 
-  /*
-   * Soft delete user.
-   *
-   * The database record is preserved for audit
-   * and reference purposes.
-   */
-  async deleteUser(
-    userId: number,
-  ) {
-    return this.userRepository.manager.transaction(
-      async (manager) => {
-        const userRepository =
-          manager.getRepository(User);
-
-        const user =
-          await userRepository.findOne({
-            where: {
-              id: userId,
-            },
-            relations: {
-              roles: true,
-            },
-          });
-
-        if (!user) {
-          throw new NotFoundException(
-            `User with ID ${userId} was not found.`,
-          );
-        }
-
-        /*
-         * Remove mappings from user_roles through
-         * the TypeORM relation first.
-         *
-         * This avoids foreign-key errors without
-         * directly depending on join-table columns.
-         */
-        if (user.roles?.length) {
-          await manager
-            .createQueryBuilder()
-            .relation(User, "roles")
-            .of(userId)
-            .remove(
-              user.roles.map(
-                (role) => role.id,
-              ),
-            );
-        }
-
-        /*
-         * Physically delete the user row.
-         */
-        const deleteResult =
-          await userRepository.delete(
-            userId,
-          );
-
-        if (
-          !deleteResult.affected ||
-          deleteResult.affected < 1
-        ) {
-          throw new BadRequestException(
-            "Unable to delete user from the database.",
-          );
-        }
-
-        /*
-         * Confirm that the row no longer exists.
-         */
-        const deletedUser =
-          await userRepository.findOne({
-            where: {
-              id: userId,
-            },
-          });
-
-        if (deletedUser) {
-          throw new BadRequestException(
-            "User still exists after delete operation.",
-          );
-        }
-
-        return {
-          id: Number(user.id),
-          name: user.name,
-          email: user.email,
-          deleted: true,
-        };
-      },
-    );
+  async deleteUser(userId: number, actorId?: number) {
+    return this.toggleUserStatus(userId, false, actorId);
   }
-  /*
-   * Fetch active users with their assigned role
-   * and permissions.
-   *
-   * This executes as one joined database query.
-   */
-  async getUsersWithRolePermissions() {
-    const users =
-      await this.userRepository
-        .createQueryBuilder("user")
-        .leftJoinAndSelect(
-          "user.roles",
-          "role",
-        )
-        .leftJoinAndSelect(
-          "role.permissions",
-          "permission",
-        )
-        .select([
-          "user.id",
-          "user.name",
-          "user.email",
-          "user.location",
-          "user.isActive",
 
-          "role.id",
-          "role.name",
+  async toggleUserStatus(userId: number, isActive: boolean, actorId?: number) {
+    return this.userRepository.manager.transaction(async (manager) => {
+      const userRepository = manager.getRepository(User);
 
-          "permission.id",
-          "permission.code",
-          "permission.name",
-        ])
-        .where(
-          "user.isActive = :isActive",
-          {
-            isActive: true,
+      const user = await userRepository.findOne({
+        where: { id: userId },
+        relations: { roles: true, products: true },
+      });
+
+      if (!user) {
+        throw new NotFoundException(`User with ID ${userId} was not found.`);
+      }
+
+      if (actorId && Number(actorId) === Number(userId) && !isActive) {
+        throw new BadRequestException("You cannot deactivate your own account.");
+      }
+
+      user.isActive = Boolean(isActive);
+      if (actorId) {
+        user.updatedBy = actorId;
+      }
+      await userRepository.save(user);
+
+      await manager.getRepository(AuditLog).save(
+        manager.getRepository(AuditLog).create({
+          action: isActive ? "USER_REACTIVATED" : "USER_DEACTIVATED",
+          entityName: "users",
+          entityId: Number(user.id),
+          createdBy: actorId ?? Number(user.id),
+          snapshot: {
+            userId: Number(user.id),
+            name: user.name,
+            mobile: user.mobile,
+            isActive: user.isActive,
           },
-        )
-        .orderBy(
-          "user.id",
-          "DESC",
-        )
-        .addOrderBy(
-          "role.name",
-          "ASC",
-        )
-        .addOrderBy(
-          "permission.name",
-          "ASC",
-        )
-        .getMany();
+        }),
+      );
+
+      return {
+        id: Number(user.id),
+        name: user.name,
+        mobile: user.mobile,
+        email: user.email ?? null,
+        isActive: user.isActive,
+        status: user.isActive ? "Active" : "Inactive",
+        deactivated: !user.isActive,
+      };
+    });
+  }
+
+  async getUsersWithRolePermissions(includeInactive = false) {
+    const qb = this.userRepository
+      .createQueryBuilder("user")
+      .leftJoinAndSelect("user.roles", "role")
+      .leftJoinAndSelect("role.permissions", "permission")
+      .leftJoinAndSelect("user.country", "country")
+      .leftJoinAndSelect("user.state", "state")
+      .leftJoinAndSelect("user.manager", "manager")
+      .leftJoinAndSelect("manager.roles", "managerRole")
+      .leftJoinAndSelect("user.products", "product")
+      .orderBy("user.id", "DESC")
+      .addOrderBy("role.name", "ASC")
+      .addOrderBy("permission.name", "ASC");
+
+    if (!includeInactive) {
+      qb.where("user.isActive = :isActive", { isActive: true });
+    }
+
+    const users = await qb.getMany();
 
     return users.map((user) => {
-      const assignedRole =
-        user.roles?.[0] ?? null;
+      const assignedRole = user.roles?.[0] ?? null;
 
-      const permissionMap =
-        new Map<
-          number,
-          {
-            id: number;
-            code: string;
-            name: string;
-          }
-        >();
+      const permissionMap = new Map<
+        number,
+        { id: number; code: string; name: string }
+      >();
 
-      /*
-       * Supports one role now and remains safe
-       * if multiple roles are assigned later.
-       */
-      for (
-        const role of
-        user.roles ?? []
-      ) {
-        for (
-          const permission of
-          role.permissions ?? []
-        ) {
-          permissionMap.set(
-            Number(permission.id),
-            {
-              id: Number(
-                permission.id,
-              ),
-              code:
-                permission.code,
-              name:
-                permission.name,
-            },
-          );
+      for (const role of user.roles ?? []) {
+        for (const permission of role.permissions ?? []) {
+          permissionMap.set(Number(permission.id), {
+            id: Number(permission.id),
+            code: permission.code,
+            name: permission.name,
+          });
         }
       }
 
       return {
         userId: Number(user.id),
-
         name: user.name,
-
-        email: user.email,
-
-        /*
-         * Required to prefill the Edit User modal.
-         */
-        location:
-          user.location || "",
-
-        isActive:
-          Boolean(user.isActive),
-
-        status:
-          user.isActive
-            ? "Active"
-            : "Inactive",
-
+        mobile: user.mobile,
+        email: user.email ?? null,
+        location: user.location || "",
+        partnerId:
+          user.partnerId !== null && user.partnerId !== undefined
+            ? Number(user.partnerId)
+            : null,
+        countryId: user.countryId ? Number(user.countryId) : null,
+        countryName: user.country?.name ?? null,
+        stateId: user.stateId ? Number(user.stateId) : null,
+        stateName: user.state?.name ?? null,
+        reportingTo: user.reportingTo ? Number(user.reportingTo) : null,
+        managerName: user.manager?.name ?? null,
+        managerRoleCode: user.manager?.roles?.[0]?.code ?? null,
+        isActive: Boolean(user.isActive),
+        isLoginLocked: Boolean(user.isLoginLocked),
+        lockedReason: user.lockedReason ?? null,
+        status: user.isActive ? "Active" : "Inactive",
         role: assignedRole
           ? {
-            id: Number(
-              assignedRole.id,
-            ),
-            name:
-              assignedRole.name,
-          }
+              id: Number(assignedRole.id),
+              code: assignedRole.code,
+              name: assignedRole.name,
+            }
           : null,
-
-        permissions: Array.from(
-          permissionMap.values(),
-        ).sort(
-          (
-            first,
-            second,
-          ) =>
-            first.name.localeCompare(
-              second.name,
-            ),
+        products: (user.products ?? []).map((product) => ({
+          id: Number(product.id),
+          name: product.name,
+          code: product.code,
+          isActive: Boolean(product.isActive),
+        })),
+        productIds: (user.products ?? []).map((product) => Number(product.id)),
+        permissions: Array.from(permissionMap.values()).sort((first, second) =>
+          first.name.localeCompare(second.name),
         ),
       };
     });
   }
 
-  /*
-   * Common response formatter.
-   *
-   * Password hash and internal fields are never
-   * returned.
-   */
-  private formatUser(
-    user: User,
-  ) {
+  private async resolveRole(roleId?: number, roleInput?: string) {
+    if (roleId) {
+      return this.roleRepository.findOne({ where: { id: Number(roleId) } });
+    }
+
+    const raw = roleInput?.trim();
+    if (!raw) {
+      throw new BadRequestException("Role is required.");
+    }
+
+    const normalizedCode = raw.toUpperCase().replace(/\s+/g, "_");
+    return this.roleRepository
+      .createQueryBuilder("role")
+      .where("UPPER(role.code) = :code", { code: normalizedCode })
+      .orWhere("LOWER(role.name) = LOWER(:name)", { name: raw })
+      .getOne();
+  }
+
+  private formatUser(user: User) {
+    const primaryRole = user.roles?.[0] ?? null;
     return {
       id: Number(user.id),
-
       name: user.name,
-
-      email: user.email,
-
+      mobile: user.mobile,
+      email: user.email ?? null,
       role:
-        user.roles
-          ?.map(
-            (role) =>
-              role.name,
-          )
-          .join(", ") ||
-        "Not Assigned",
-
+        user.roles?.map((role) => role.name).join(", ") || "Not Assigned",
+      roleId: primaryRole ? Number(primaryRole.id) : null,
+      roleCode: primaryRole?.code ?? null,
       roles:
-        user.roles?.map(
-          (role) => ({
-            id: Number(
-              role.id,
-            ),
-            name: role.name,
-          }),
-        ) ?? [],
-
-      location:
-        user.location ||
-        "Not Assigned",
-
+        user.roles?.map((role) => ({
+          id: Number(role.id),
+          code: role.code,
+          name: role.name,
+        })) ?? [],
+      location: user.location || null,
+      countryId: user.countryId ? Number(user.countryId) : null,
+      countryName: user.country?.name ?? null,
+      stateId: user.stateId ? Number(user.stateId) : null,
+      stateName: user.state?.name ?? null,
+      reportingTo: user.reportingTo ? Number(user.reportingTo) : null,
+      managerName: user.manager?.name ?? null,
+      managerRoleCode: user.manager?.roles?.[0]?.code ?? null,
       partnerId:
-        user.partnerId !== null &&
-          user.partnerId !== undefined
+        user.partnerId !== null && user.partnerId !== undefined
           ? Number(user.partnerId)
           : null,
-
-      isActive:
-        Boolean(user.isActive),
-
-      status:
-        user.isActive
-          ? "Active"
-          : "Inactive",
+      isActive: Boolean(user.isActive),
+      isLoginLocked: Boolean(user.isLoginLocked),
+      lockedReason: user.lockedReason ?? null,
+      status: user.isActive ? "Active" : "Inactive",
+      products: (user.products ?? []).map((product) => ({
+        id: Number(product.id),
+        name: product.name,
+        code: product.code,
+        isActive: Boolean(product.isActive),
+      })),
+      productIds: (user.products ?? []).map((product) => Number(product.id)),
     };
   }
 }

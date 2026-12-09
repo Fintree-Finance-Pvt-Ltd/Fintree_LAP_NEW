@@ -147,6 +147,9 @@ export class LapAttendance {
   @Column({ type: 'varchar', length: 40, default: 'IN_PROGRESS' })
   status: string;
 
+  @Column({ name: 'lock_resolved', default: false })
+  lockResolved: boolean;
+
   @CreateDateColumn({ name: 'created_at', precision: 6 })
   createdAt: Date;
 
