@@ -67,32 +67,32 @@ export default function RMDashboard() {
 
   const metrics = [
     { 
-      title: "Total Cases", 
+      title: "Total Leads", 
       value: stats.totalCases ?? 0, 
       icon: FaBriefcase,
       color: "from-blue-500 to-indigo-600", 
       bgLight: "bg-blue-50" 
     },
     { 
-      title: "Draft Cases", 
+      title: "Working (Draft / Visits)", 
       value: stats.draftCases ?? 0, 
       icon: FaClock,
-      color: "from-emerald-500 to-teal-600", 
-      bgLight: "bg-emerald-50" 
-    },
-    { 
-      title: "Submitted to BM", 
-      value: stats.pendingCases ?? 0, 
-      icon: FaFileInvoiceDollar,
-      color: "from-rose-500 to-pink-600", 
-      bgLight: "bg-rose-50" 
-    },
-    { 
-      title: "This Month", 
-      value: stats.monthlyCases ?? 0, 
-      icon: FaCalendarAlt,
       color: "from-amber-500 to-orange-600", 
       bgLight: "bg-amber-50" 
+    },
+    { 
+      title: "Pending BM Review", 
+      value: stats.pendingCases ?? 0, 
+      icon: FaFileInvoiceDollar,
+      color: "from-indigo-500 to-blue-600", 
+      bgLight: "bg-indigo-50" 
+    },
+    { 
+      title: "Sent to Partner", 
+      value: stats.approvedCases ?? 0, 
+      icon: FaCalendarAlt,
+      color: "from-emerald-500 to-teal-600", 
+      bgLight: "bg-emerald-50" 
     },
   ];
 

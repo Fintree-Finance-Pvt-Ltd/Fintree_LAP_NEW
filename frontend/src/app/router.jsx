@@ -83,6 +83,7 @@ import AttendancePage from '../features/attendance/pages/AttendancePage.jsx';
 import UnlockApprovalsPage from '../features/attendance/pages/UnlockApprovalsPage.jsx';
 import LeaveManagementPage from '../features/leaves/pages/LeaveManagementPage.jsx';
 import ClaimsManagementPage from '../features/claims/pages/ClaimsManagementPage.jsx';
+import TranscribePage from '../features/transcribe/pages/TranscribePage.jsx';
 
 const protectedChildren = [
   { path: '/dashboard', element: <RoleDashboardRedirect /> },
@@ -92,6 +93,7 @@ const protectedChildren = [
   { path: '/leaves', element: <LeaveManagementPage /> },
   { path: '/claims', element: <ClaimsManagementPage /> },
   { path: '/claim-management', element: <ClaimsManagementPage /> },
+  { path: '/transcribe', element: <TranscribePage /> },
   { path: '/applications', element: <ApplicationsPage /> },
   { path: '/applications/create', element: <CreateApplicationPage /> },
 

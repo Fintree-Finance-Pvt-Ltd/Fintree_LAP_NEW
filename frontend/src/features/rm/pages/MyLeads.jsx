@@ -6,7 +6,6 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { useAttendance } from "../../../context/AttendanceContext.jsx";
 import { useAuth } from "../../../hooks/useAuth.js";
-import { bmApi } from "../../BM/bmApi.js";
 import TodayFollowUpsRouteModal from "../components/TodayFollowUpsRouteModal.jsx";
 import { rmApi } from "../rmApi.js";
 import { formatCurrency, getNextWorkflowStep, statusClass } from "../rmUtils.js";
@@ -26,20 +25,13 @@ const beforeSubmittedToBmStatuses = [
   "DRAFT",
   "LEAD_CREATED",
   "IN_PROGRESS",
+  "BM_QUERY",
 ];
 
 const approvalFlowStages = [
   "All Stages",
+  "RM",
   "BM",
-  "CM",
-  "CREDIT",
-  "LEGAL",
-  "VALUATION",
-  "SANCTION",
-  "AGREEMENT",
-  "DISBURSEMENT",
-  "COLLECTIONS",
-  "CLOSURE",
 ];
 
 const getLoginRole = () => {
@@ -101,23 +93,14 @@ const getApprovalStatusBadge = (status) => {
 const getApprovalStageLabel = (lead) => {
   const stage = String(lead.stage || "").toUpperCase();
   const status = String(lead.status || "").toUpperCase();
+  const partnerName = lead.sentToPartner?.name || lead.sentToPartnerName;
 
-  if (status.includes("CM")) return "CM Screening";
-  if (status.includes("CREDIT")) return "Credit";
-  if (status.includes("LEGAL") || status.includes("VALUATION")) {
-    return "Legal & Valuation";
+  if (status === "BM_APPROVED") {
+    return partnerName ? `Sent to ${partnerName}` : "BM Approved (Partner)";
   }
-  if (status.includes("SANCTION")) return "Sanction";
-  if (status.includes("AGREEMENT") || status.includes("DOCUMENTATION")) {
-    return "Documentation";
-  }
-  if (status.includes("DISBURSEMENT") || status === "DISBURSED") {
-    return "Disbursement";
-  }
-  if (status === "ACTIVE") return "Active Loan";
-  if (status.includes("COLLECTION")) return "Collections";
-  if (status.includes("CLOSURE") || status === "CLOSED") return "Closure";
-  if (status.includes("BM")) return "BM Review";
+  if (status === "BM_QUERY") return "Returned to RM (Query)";
+  if (status === "BM_REJECTED" || status === "REJECTED") return "Rejected by BM";
+  if (status === "BM_PENDING" || status === "SUBMITTED_TO_BM") return "BM Review";
 
   return formatStatusLabel(stage || status);
 };
@@ -201,14 +184,8 @@ export default function MyLeads() {
   ],
 
   queryFn: async () => {
-    if (isBM) {
-      return bmApi.getQueue();
-    }
-
     if (searchTerm.trim()) {
-      return rmApi.searchApplications(
-        searchTerm.trim(),
-      );
+      return rmApi.searchApplications(searchTerm.trim());
     }
 
     return rmApi.applications({
@@ -224,20 +201,14 @@ export default function MyLeads() {
   const responseData =
     query.data?.data ?? query.data ?? {};
 
-  const payload = isBM
-    ? responseData?.applications ??
-      responseData?.data?.applications ??
-      responseData?.data ??
-      []
-    : responseData?.data ??
-      responseData?.applications ??
-      responseData ??
-      [];
+  const payload =
+    responseData?.data ??
+    responseData?.applications ??
+    responseData ??
+    [];
 
-  return Array.isArray(payload)
-    ? payload
-    : [];
-}, [query.data, isBM]);
+  return Array.isArray(payload) ? payload : [];
+}, [query.data]);
 
   const todayFollowUpLeads = useMemo(() => {
     return allApplicationRows.filter((lead) => {
@@ -321,7 +292,7 @@ export default function MyLeads() {
         rmRows.map((lead, idx) => [lead.id, results[idx]?.data ?? {}]),
       );
     },
-    enabled: !isBM && Boolean(rmRows.length),
+    enabled: Boolean(rmRows.length),
   });
 
   const getLiveJourneyLabel = (workflowFlags) => {
@@ -482,8 +453,13 @@ export default function MyLeads() {
           </div>
         </div>
 
-        {isBM ? (
+        {(isBM || approvalRows.length > 0) && (
           <div className="rounded-[26px] border border-blue-100 bg-white/95 p-4 shadow-sm sm:p-7">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-800">
+                BM Review &amp; Partner Pipeline ({approvalRows.length})
+              </h2>
+            </div>
             {/* Mobile Cards (< md) */}
             <div className="space-y-3 md:hidden">
               {query.isLoading ? (
@@ -554,10 +530,16 @@ export default function MyLeads() {
 
                     <div className="mt-3 border-t border-slate-100 pt-3">
                       <Link
-                        to={`/applications/${lead.id}`}
+                        to={
+                          String(lead.status || "").toUpperCase() === "BM_PENDING"
+                            ? `/bmReview/${lead.id}`
+                            : `/applications/${lead.id}`
+                        }
                         className="flex h-10 w-full items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-xs font-black text-blue-700 transition hover:bg-blue-100"
                       >
-                        Open Case
+                        {String(lead.status || "").toUpperCase() === "BM_PENDING"
+                          ? "Review & Send to Partner"
+                          : "Open Case"}
                       </Link>
                     </div>
                   </div>
@@ -667,10 +649,16 @@ export default function MyLeads() {
                           <td className="px-6 py-5">
                             <div className="flex justify-center">
                               <Link
-                                to={`/applications/${lead.id}`}
+                                to={
+                                  String(lead.status || "").toUpperCase() === "BM_PENDING"
+                                    ? `/bmReview/${lead.id}`
+                                    : `/applications/${lead.id}`
+                                }
                                 className="rounded-xl border border-blue-100 bg-white px-4 py-2 text-xs font-black text-slate-700 shadow-sm transition-all hover:bg-blue-50"
                               >
-                                Open
+                                {String(lead.status || "").toUpperCase() === "BM_PENDING"
+                                  ? "Review"
+                                  : "Open"}
                               </Link>
                             </div>
                           </td>
@@ -691,8 +679,17 @@ export default function MyLeads() {
               </div>
             </div>
           </div>
-        ) : (
+        )}
+
+        {(!isBM || rmRows.length > 0) && (
           <div className="space-y-3 md:space-y-0">
+            {isBM && rmRows.length > 0 && (
+              <div className="mb-3 flex items-center justify-between px-1">
+                <h2 className="text-sm font-bold text-slate-800">
+                  Active Working Leads — Pre-BM ({rmRows.length})
+                </h2>
+              </div>
+            )}
             {/* Mobile Cards (< md) */}
             <div className="space-y-3 md:hidden">
               {query.isLoading ? (
@@ -706,9 +703,15 @@ export default function MyLeads() {
                   const continueRoute =
                     nextStep === "create-lead"
                       ? `/create-lead/${lead.id}`
-                      : nextStep === "kyc-documents"
-                        ? `/kyc-documents/${lead.id}`
-                        : `/submit-bm/${lead.id}`;
+                      : nextStep === "customer-visit"
+                        ? `/customer-visit/${lead.id}`
+                        : nextStep === "geo-verification"
+                          ? `/geo-verification/${lead.id}`
+                          : nextStep === "kyc-documents"
+                            ? `/kyc-documents/${lead.id}`
+                            : isBM
+                              ? `/applications/${lead.id}`
+                              : `/submit-bm/${lead.id}`;
 
                   return (
                     <div
@@ -818,13 +821,15 @@ export default function MyLeads() {
                       const continueRoute =
                         nextStep === "create-lead"
                           ? `/create-lead/${lead.id}`
-                          // : nextStep === "customer-visit"
-                          //   ? `/customer-visit/${lead.id}`
-                          //   : nextStep === "geo-verification"
-                          //     ? `/geo-verification/${lead.id}`
+                          : nextStep === "customer-visit"
+                            ? `/customer-visit/${lead.id}`
+                            : nextStep === "geo-verification"
+                              ? `/geo-verification/${lead.id}`
                               : nextStep === "kyc-documents"
                                 ? `/kyc-documents/${lead.id}`
-                                : `/submit-bm/${lead.id}`;
+                                : isBM
+                                  ? `/applications/${lead.id}`
+                                  : `/submit-bm/${lead.id}`;
 
                       return (
                         <tr

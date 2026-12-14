@@ -54,7 +54,7 @@ export default function AppLayout() {
             <HeaderContainer />
           </div>
 
-          <div className="app-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 lg:p-7">
+          <div className="app-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 lg:p-7">
             <div className="mx-auto w-full min-w-0 max-w-[1800px]">
               {isBlockedForRm ? (
                 <div className="mx-auto mt-10 max-w-xl rounded-3xl border border-amber-200 bg-white p-8 text-center shadow-lg">

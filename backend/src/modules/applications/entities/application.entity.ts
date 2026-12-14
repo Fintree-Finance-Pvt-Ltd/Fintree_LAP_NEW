@@ -23,6 +23,7 @@ import { Workflow } from "../../workflow/entities/workflow.entity";
 import { ChargesReceipt } from "../../charges-receipts/entities/charges-receipt.entity";
 import { KycVerificationStatus } from "../../varification/entities/kyc-verification-status.entity";
 import { Product } from "../../products/entities/product.entity";
+import { Partner } from "../../partners/entities/partner.entity";
 
 @Entity("applications")
 export class Application {
@@ -93,6 +94,57 @@ export class Application {
 
   @Column({ name: "next_follow_up_date", length: 30, nullable: true })
   nextFollowUpDate?: string;
+
+  @Index("IDX_applications_sent_to_partner_id")
+  @Column({
+    name: "sent_to_partner_id",
+    type: "bigint",
+    unsigned: true,
+    nullable: true,
+  })
+  sentToPartnerId?: number | null;
+
+  @ManyToOne(() => Partner, { nullable: true, onDelete: "SET NULL" })
+  @JoinColumn({ name: "sent_to_partner_id" })
+  sentToPartner?: Partner | null;
+
+  @Column({
+    name: "sent_to_partner_at",
+    type: "datetime",
+    precision: 6,
+    nullable: true,
+  })
+  sentToPartnerAt?: Date | null;
+
+  @Column({
+    name: "sent_to_partner_by",
+    type: "bigint",
+    unsigned: true,
+    nullable: true,
+  })
+  sentToPartnerBy?: number | null;
+
+  @Column({ name: "partner_remarks", type: "text", nullable: true })
+  partnerRemarks?: string | null;
+
+  @Column({ name: "bm_remarks", type: "text", nullable: true })
+  bmRemarks?: string | null;
+
+  @Column({
+    name: "bm_decided_at",
+    type: "datetime",
+    precision: 6,
+    nullable: true,
+  })
+  bmDecidedAt?: Date | null;
+
+  @Column({
+    name: "bm_decided_by",
+    type: "bigint",
+    unsigned: true,
+    nullable: true,
+  })
+  bmDecidedBy?: number | null;
 
   @VersionColumn()
   version: number;

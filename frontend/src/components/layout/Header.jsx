@@ -11,6 +11,7 @@ import { useAuth } from "../../hooks/useAuth.js";
 import { useAttendance } from "../../context/AttendanceContext.jsx";
 import { tokenManager } from "../../services/tokenManager.js";
 import EndWorkLogoutModal from "../../features/attendance/components/EndWorkLogoutModal.jsx";
+import InstallAppButton from "../pwa/InstallAppButton.jsx";
 import { useLayout } from "./LayoutContext.jsx";
 
 export default function Header() {
@@ -156,7 +157,9 @@ export default function Header() {
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+          <InstallAppButton className="px-2.5 py-1.5 sm:px-3" />
+
           {isApprover && pendingUnlockCount > 0 && (
             <Link
               to="/unlock-approvals"

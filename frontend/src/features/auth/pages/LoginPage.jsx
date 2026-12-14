@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { Button } from "../../../components/ui/button.jsx";
 import { Card, CardContent } from "../../../components/ui/card.jsx";
 import { Input } from "../../../components/ui/input.jsx";
+import InstallAppButton from "../../../components/pwa/InstallAppButton.jsx";
 import { authApi } from "../authApi.js";
 import { setCredentials } from "../authSlice.js";
 
@@ -225,15 +226,22 @@ export default function LoginPage() {
       </div>
 
       {/* Right Column: Glassmorphism Form Wrapper */}
-      <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto bg-gradient-to-br from-[#021933] to-[#010f20] p-4 sm:p-6 md:p-12 lg:p-16">
-        <div className="w-full max-w-md transition-all duration-300 lg:max-w-lg">
-          <div className="mb-6 flex justify-center lg:hidden">
+      <div className="relative flex flex-1 flex-col items-center justify-center overflow-y-auto bg-gradient-to-br from-[#021933] to-[#010f20] p-4 pt-16 sm:p-6 sm:pt-20 md:p-12 lg:p-16">
+        {/* Top Starting Page Bar with Install App */}
+        <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between px-4 py-3 sm:px-6 sm:py-4">
+          <div className="flex items-center gap-2 lg:hidden">
             <img
               src="/images/logo-removebg-preview.png"
               alt="Fintree Finance Logo"
-              className="h-14 w-auto object-contain"
+              className="h-8 w-auto object-contain"
             />
           </div>
+          <div className="ml-auto flex items-center gap-2">
+            <InstallAppButton variant="dark" />
+          </div>
+        </div>
+
+        <div className="w-full max-w-md transition-all duration-300 lg:max-w-lg">
           <Card className="w-full rounded-2xl border border-white/10 bg-white/5 shadow-2xl backdrop-blur-xl">
             <CardContent className="p-5 sm:p-8 md:p-10">
               <div className="mb-8 text-center">

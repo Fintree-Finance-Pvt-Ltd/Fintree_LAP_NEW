@@ -9,7 +9,16 @@ type TransitionRule = {
 };
 
 export const WORKFLOW_TRANSITIONS: Record<string, TransitionRule> = {
-  RM_SUBMIT_TO_BM: { allowedRoles: ['RM', 'ADMIN'], fromStages: ['RM'], toStage: 'BM', toStatus: 'BM_PENDING', assignedToRole: 'BM' },
+  RM_SUBMIT_TO_BM: { allowedRoles: ['RM', 'BM', 'ADMIN', 'CLUSTER_MANAGER', 'STATE_HEAD'], fromStages: ['RM'], toStage: 'BM', toStatus: 'BM_PENDING', assignedToRole: 'BM' },
+  BM_APPROVE_TO_PARTNER: {
+    allowedRoles: ['BM', 'ADMIN', 'CLUSTER_MANAGER', 'STATE_HEAD'],
+    fromStages: ['BM'],
+    toStage: 'BM',
+    toStatus: 'BM_APPROVED',
+    assignedToRole: 'BM',
+    decision: 'APPROVED',
+    terminal: true,
+  },
   BM_APPROVE_TO_CREDIT_MAKER: {
     allowedRoles: ['BM', 'ADMIN'],
     fromStages: ['BM'],
@@ -90,8 +99,8 @@ CREDIT_CHECKER_APPROVE_TO_CREDIT_MANAGER: {
     'APPROVED',
 },
   // BM_APPROVE_TO_CM: { allowedRoles: ['BM', 'ADMIN'], fromStages: ['BM'], toStage: 'CM', toStatus: 'CM_PENDING', assignedToRole: 'CM', decision: 'APPROVED' },
-  BM_QUERY_TO_RM: { allowedRoles: ['BM', 'ADMIN'], fromStages: ['BM'], toStage: 'RM', toStatus: 'BM_QUERY', assignedToRole: 'RM', decision: 'QUERY' },
-  BM_REJECT: { allowedRoles: ['BM', 'ADMIN'], fromStages: ['BM'], toStage: 'BM', toStatus: 'BM_REJECTED', decision: 'REJECTED', terminal: true },
+  BM_QUERY_TO_RM: { allowedRoles: ['BM', 'ADMIN', 'CLUSTER_MANAGER', 'STATE_HEAD'], fromStages: ['BM'], toStage: 'RM', toStatus: 'BM_QUERY', assignedToRole: 'RM', decision: 'QUERY' },
+  BM_REJECT: { allowedRoles: ['BM', 'ADMIN', 'CLUSTER_MANAGER', 'STATE_HEAD'], fromStages: ['BM'], toStage: 'BM', toStatus: 'BM_REJECTED', decision: 'REJECTED', terminal: true },
   CM_APPROVE_TO_CREDIT_MAKER: { allowedRoles: ['CM', 'ADMIN'], fromStages: ['CM'], toStage: 'CREDIT_MAKER', toStatus: 'CREDIT_MAKER_PENDING', assignedToRole: 'CREDIT_MAKER', decision: 'APPROVED' },
   CM_QUERY: { allowedRoles: ['CM', 'ADMIN'], fromStages: ['CM'], toStage: 'CM', toStatus: 'CM_QUERY', assignedToRole: 'CM', decision: 'QUERY' },
   CM_REJECT: { allowedRoles: ['CM', 'ADMIN'], fromStages: ['CM'], toStage: 'CM', toStatus: 'CM_REJECTED', decision: 'REJECTED', terminal: true },

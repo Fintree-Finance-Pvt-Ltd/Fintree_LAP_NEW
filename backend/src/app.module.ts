@@ -52,6 +52,8 @@ import { SpokesModule } from './modules/admin/spokes/spokes.module';
 import { AttendanceModule } from './modules/attendance/attendance.module';
 import { LeavesModule } from './modules/leaves/leaves.module';
 import { ClaimsModule } from './modules/claims/claims.module';
+import { ReportsModule } from './modules/reports/reports.module';
+import { TranscribeModule } from './modules/transcribe/transcribe.module';
 
 
 @Module({
@@ -110,6 +112,8 @@ import { ClaimsModule } from './modules/claims/claims.module';
     AttendanceModule,
     LeavesModule,
     ClaimsModule,
+    ReportsModule,
+    TranscribeModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: RateLimitGuard },

@@ -20,6 +20,7 @@ import { Document } from "../documents/entities/document.entity";
 import { DocumentsService } from "../documents/documents.service";
 import { HierarchyService } from "../hierarchy/hierarchy.service";
 import { Product } from "../products/entities/product.entity";
+import { Partner, PartnerStatus } from "../partners/entities/partner.entity";
 import { User } from "../users/entities/user.entity";
 import { RoleCode } from "../../common/enums/role.enum";
 
@@ -37,11 +38,15 @@ type MisReportQuery = {
   limit?: string | number;
   hubId?: string | number;
   spokeId?: string | number;
+  productId?: string | number;
+  rmId?: string | number;
+  partnerId?: string | number;
   countryId?: string | number;
   stateId?: string | number;
   fromDate?: string;
   toDate?: string;
   stage?: string;
+  status?: string;
   search?: string;
 };
 
@@ -54,7 +59,11 @@ type MisCaseRaw = {
   amount: string | number | null;
   stage: string | null;
   status: string | null;
+  bmRemarks: string | null;
+  bmDecidedAt: Date | string | null;
+  sentToPartnerAt: Date | string | null;
   createdAt: Date | string | null;
+  updatedAt: Date | string | null;
   profile: string | null;
   property: string | null;
   city: string | null;
@@ -70,6 +79,8 @@ type MisCaseRaw = {
   hubId: string | number | null;
   hub: string | null;
   source: string | null;
+  visitCount: string | number | null;
+  documentCount: string | number | null;
 };
 
 type MisStageRaw = {
@@ -80,10 +91,13 @@ type MisStageRaw = {
 type MisMetricsRaw = {
   leads: string | number;
   logins: string | number;
-  sanctionCount: string | number;
-  sanctionAmount: string | number;
-  disbursementCount: string | number;
-  disbursementAmount: string | number;
+  rmWorkingCount: string | number;
+  bmPendingCount: string | number;
+  bmQueryCount: string | number;
+  bmApprovedCount: string | number;
+  bmApprovedAmount: string | number;
+  bmRejectedCount: string | number;
+  staleCount: string | number;
 };
 
 @Injectable()
@@ -157,6 +171,7 @@ export class ApplicationsService {
       .createQueryBuilder("application")
       .leftJoinAndSelect("application.customerProfile", "customerProfile")
       .leftJoinAndSelect("application.product", "product")
+      .leftJoinAndSelect("application.sentToPartner", "sentToPartner")
       .orderBy("application.id", "DESC")
       .skip((page - 1) * limit)
       .take(limit);
@@ -202,7 +217,11 @@ export class ApplicationsService {
         "application.requested_amount AS amount",
         "application.stage AS stage",
         "application.status AS status",
+        "application.bm_remarks AS bmRemarks",
+        "application.bm_decided_at AS bmDecidedAt",
+        "application.sent_to_partner_at AS sentToPartnerAt",
         "application.created_at AS createdAt",
+        "application.updated_at AS updatedAt",
         "COALESCE(profile.occupation_type, profile.customer_type, 'Not Available') AS profile",
         "COALESCE(profile.property_type, 'Not Available') AS property",
         "COALESCE(profile.property_city, profile.current_city, 'Not Available') AS city",
@@ -217,7 +236,9 @@ export class ApplicationsService {
         "spoke.name AS spoke",
         "hub.id AS hubId",
         "hub.name AS hub",
-        "CASE WHEN partner.id IS NULL THEN 'Direct' ELSE CONCAT('Partner - ', partner.name) END AS source",
+        "CASE WHEN partner.id IS NULL THEN 'Not Routed' ELSE CONCAT('Partner: ', partner.name) END AS source",
+        "(SELECT COUNT(DISTINCT v.id) FROM visits v WHERE v.application_id = application.id AND UPPER(COALESCE(v.visit_status, '')) = 'COMPLETED') AS visitCount",
+        "(SELECT COUNT(DISTINCT d.id) FROM documents d WHERE d.application_id = application.id) AS documentCount",
       ])
       .orderBy("application.id", "DESC")
       .offset(offset)
@@ -226,16 +247,11 @@ export class ApplicationsService {
 
     const stageQuery = baseQuery
       .clone()
-      .select("application.stage", "stage")
+      .select("UPPER(COALESCE(application.status, application.stage))", "stage")
       .addSelect("COUNT(DISTINCT application.id)", "count")
-      .groupBy("application.stage")
+      .groupBy("UPPER(COALESCE(application.status, application.stage))")
       .orderBy("COUNT(DISTINCT application.id)", "DESC")
       .getRawMany<MisStageRaw>();
-
-    const sanctionCondition =
-      "(UPPER(application.stage) LIKE '%SANCTION%' OR UPPER(application.status) LIKE '%SANCTION%')";
-    const disbursementCondition =
-      "(UPPER(application.stage) LIKE '%DISBURS%' OR UPPER(application.status) LIKE '%DISBURS%')";
 
     const metricsQuery = baseQuery
       .clone()
@@ -245,20 +261,32 @@ export class ApplicationsService {
         "logins",
       )
       .addSelect(
-        `COUNT(DISTINCT CASE WHEN ${sanctionCondition} THEN application.id END)`,
-        "sanctionCount",
+        "COUNT(DISTINCT CASE WHEN UPPER(application.status) IN ('DRAFT','LEAD_CREATED','IN_PROGRESS') THEN application.id END)",
+        "rmWorkingCount",
       )
       .addSelect(
-        `COALESCE(SUM(CASE WHEN ${sanctionCondition} THEN application.requested_amount ELSE 0 END), 0)`,
-        "sanctionAmount",
+        "COUNT(DISTINCT CASE WHEN UPPER(application.status) IN ('BM_PENDING','SUBMITTED_TO_BM') THEN application.id END)",
+        "bmPendingCount",
       )
       .addSelect(
-        `COUNT(DISTINCT CASE WHEN ${disbursementCondition} THEN application.id END)`,
-        "disbursementCount",
+        "COUNT(DISTINCT CASE WHEN UPPER(application.status) = 'BM_QUERY' THEN application.id END)",
+        "bmQueryCount",
       )
       .addSelect(
-        `COALESCE(SUM(CASE WHEN ${disbursementCondition} THEN application.requested_amount ELSE 0 END), 0)`,
-        "disbursementAmount",
+        "COUNT(DISTINCT CASE WHEN UPPER(application.status) = 'BM_APPROVED' OR application.sent_to_partner_id IS NOT NULL THEN application.id END)",
+        "bmApprovedCount",
+      )
+      .addSelect(
+        "COALESCE(SUM(CASE WHEN UPPER(application.status) = 'BM_APPROVED' OR application.sent_to_partner_id IS NOT NULL THEN application.requested_amount ELSE 0 END), 0)",
+        "bmApprovedAmount",
+      )
+      .addSelect(
+        "COUNT(DISTINCT CASE WHEN UPPER(application.status) = 'BM_REJECTED' THEN application.id END)",
+        "bmRejectedCount",
+      )
+      .addSelect(
+        "COUNT(DISTINCT CASE WHEN UPPER(application.status) IN ('DRAFT','LEAD_CREATED','IN_PROGRESS','BM_QUERY') AND application.updated_at < DATE_SUB(NOW(), INTERVAL 48 HOUR) THEN application.id END)",
+        "staleCount",
       )
       .getRawOne<MisMetricsRaw>();
 
@@ -271,10 +299,13 @@ export class ApplicationsService {
     const metrics = rawMetrics ?? {
       leads: 0,
       logins: 0,
-      sanctionCount: 0,
-      sanctionAmount: 0,
-      disbursementCount: 0,
-      disbursementAmount: 0,
+      rmWorkingCount: 0,
+      bmPendingCount: 0,
+      bmQueryCount: 0,
+      bmApprovedCount: 0,
+      bmApprovedAmount: 0,
+      bmRejectedCount: 0,
+      staleCount: 0,
     };
     const total = Number(metrics.leads ?? 0);
 
@@ -285,14 +316,13 @@ export class ApplicationsService {
         metrics: {
           leadsMtd: total,
           loginsMtd: Number(metrics.logins ?? 0),
-          sanctionsMtd: {
-            count: Number(metrics.sanctionCount ?? 0),
-            amount: Number(metrics.sanctionAmount ?? 0),
-          },
-          disbursementsMtd: {
-            count: Number(metrics.disbursementCount ?? 0),
-            amount: Number(metrics.disbursementAmount ?? 0),
-          },
+          rmWorkingCount: Number(metrics.rmWorkingCount ?? 0),
+          bmPendingCount: Number(metrics.bmPendingCount ?? 0),
+          bmQueryCount: Number(metrics.bmQueryCount ?? 0),
+          bmApprovedCount: Number(metrics.bmApprovedCount ?? 0),
+          bmApprovedAmount: Number(metrics.bmApprovedAmount ?? 0),
+          bmRejectedCount: Number(metrics.bmRejectedCount ?? 0),
+          staleCount: Number(metrics.staleCount ?? 0),
         },
         stagePipeline: rawStages.map((item) => ({
           stage: item.stage || "Not Available",
@@ -300,11 +330,17 @@ export class ApplicationsService {
         })),
         cases: rawCases.map((application) => {
           const amount = Number(application.amount ?? 0);
+          const updatedAt = application.updatedAt
+            ? new Date(application.updatedAt)
+            : null;
+          const idleHours = updatedAt
+            ? Math.max(0, Math.round((Date.now() - updatedAt.getTime()) / 3600000))
+            : 0;
 
           return {
             id: Number(application.id),
             leadId: application.leadId,
-            source: application.source || "Direct",
+            source: application.source || "Not Routed",
             applicant: application.applicant || "Not Available",
             profile: application.profile || "Not Available",
             mobile: application.mobile || "Not Available",
@@ -315,6 +351,9 @@ export class ApplicationsService {
             city: application.city || "Not Available",
             stage: application.stage || "Not Available",
             status: application.status || "Not Available",
+            bmRemarks: application.bmRemarks || null,
+            bmDecidedAt: application.bmDecidedAt || null,
+            sentToPartnerAt: application.sentToPartnerAt || null,
             hubId: this.nullableNumber(application.hubId),
             hub: application.hub || "Not Assigned",
             spokeId: this.nullableNumber(application.spokeId),
@@ -326,7 +365,11 @@ export class ApplicationsService {
             productId: this.nullableNumber(application.productId),
             productName: application.productName || null,
             productCode: application.productCode || null,
+            visitCount: Number(application.visitCount ?? 0),
+            documentCount: Number(application.documentCount ?? 0),
+            idleHours,
             createdAt: application.createdAt,
+            updatedAt: application.updatedAt,
           };
         }),
         pagination: {
@@ -352,7 +395,7 @@ export class ApplicationsService {
       )
       .leftJoin("users", "creator", "creator.id = application.created_by")
       .leftJoin("products", "product", "product.id = application.product_id")
-      .leftJoin("partners", "partner", "partner.id = creator.partnerId")
+      .leftJoin("partners", "partner", "partner.id = application.sent_to_partner_id")
       .leftJoin(
         "spokes",
         "spoke",
@@ -380,8 +423,12 @@ export class ApplicationsService {
     const toDate = this.text(query.toDate);
     const search = this.text(query.search);
     const stage = this.text(query.stage).toUpperCase();
+    const status = this.text(query.status).toUpperCase();
     const hubId = Number(query.hubId);
     const spokeId = Number(query.spokeId);
+    const productId = Number(query.productId);
+    const rmId = Number(query.rmId);
+    const partnerId = Number(query.partnerId);
     const countryId = Number(query.countryId);
     const stateId = Number(query.stateId);
 
@@ -391,6 +438,21 @@ export class ApplicationsService {
 
     if (Number.isInteger(stateId) && stateId > 0) {
       qb.andWhere("creator.state_id = :stateId", { stateId });
+    }
+
+    if (Number.isInteger(productId) && productId > 0) {
+      qb.andWhere("application.product_id = :productId", { productId });
+    }
+
+    if (Number.isInteger(rmId) && rmId > 0) {
+      qb.andWhere(
+        "(application.created_by = :rmId OR application.assigned_to = :rmId)",
+        { rmId },
+      );
+    }
+
+    if (Number.isInteger(partnerId) && partnerId > 0) {
+      qb.andWhere("application.sent_to_partner_id = :partnerId", { partnerId });
     }
 
     if (fromDate) {
@@ -410,7 +472,14 @@ export class ApplicationsService {
     }
 
     if (stage && stage !== "ALL STAGES") {
-      qb.andWhere("UPPER(application.stage) = :stage", { stage });
+      qb.andWhere(
+        "(UPPER(application.status) = :stage OR UPPER(application.stage) = :stage)",
+        { stage },
+      );
+    }
+
+    if (status && status !== "ALL") {
+      qb.andWhere("UPPER(application.status) = :status", { status });
     }
 
     if (search) {
@@ -1520,9 +1589,14 @@ export class ApplicationsService {
         String(role).trim().toUpperCase(),
       );
 
-      if (!roles.includes("BM") && !roles.includes("ADMIN")) {
+      if (
+        !roles.includes("BM") &&
+        !roles.includes("ADMIN") &&
+        !roles.includes("CLUSTER_MANAGER") &&
+        !roles.includes("STATE_HEAD")
+      ) {
         throw new ForbiddenException(
-          "Only BM can submit application to Credit Maker.",
+          "Only BM, Cluster Manager, State Head, or Admin can perform BM decisions.",
         );
       }
 
@@ -1550,7 +1624,7 @@ export class ApplicationsService {
         );
       }
 
-      const decision = String(dto?.decision || "RECOMMENDED")
+      const decision = String(dto?.decision || "APPROVE_TO_PARTNER")
         .trim()
         .toUpperCase();
 
@@ -1558,35 +1632,50 @@ export class ApplicationsService {
       const fromStatus = application.status;
 
       let assignedTo: string;
+      let assignedToUserId: number | undefined;
       let workflowAction: string;
       let lastAction: any;
       let lastRemarks: string;
+      let chosenPartner: Partner | null = null;
 
       if (decision === "REJECTED" || decision === "REJECT") {
         assignedTo = "BM";
-
         workflowAction = "BM_REJECT";
-
         lastAction = "BM_REJECTED";
-
         lastRemarks = dto?.remarks || "BM rejected application.";
       } else if (decision === "HOLD_QUERY" || decision === "QUERY") {
         assignedTo = "RM";
-
+        assignedToUserId = Number(application.createdBy || 0) || undefined;
         workflowAction = "BM_QUERY_TO_RM";
-
         lastAction = "BM_QUERY_RAISED";
-
         lastRemarks =
           dto?.remarks ||
           "BM raised a query and returned the application to RM.";
+      } else if (dto?.partnerId || decision === "APPROVE_TO_PARTNER") {
+        const partnerId = Number(dto?.partnerId);
+        if (!Number.isFinite(partnerId) || partnerId <= 0) {
+          throw new BadRequestException(
+            "Please select an onboarded active Partner to send this lead.",
+          );
+        }
+        chosenPartner = await manager.getRepository(Partner).findOne({
+          where: { id: partnerId },
+        });
+        if (!chosenPartner || chosenPartner.status !== PartnerStatus.ACTIVE) {
+          throw new BadRequestException(
+            "Selected partner was not found or is not ACTIVE.",
+          );
+        }
+        assignedTo = "BM";
+        workflowAction = "BM_APPROVE_TO_PARTNER";
+        lastAction = "BM_APPROVED_TO_PARTNER";
+        lastRemarks =
+          dto?.remarks ||
+          `BM approved application and sent to partner ${chosenPartner.name}.`;
       } else {
         assignedTo = "CREDIT_MAKER";
-
         workflowAction = "BM_APPROVE_TO_CREDIT_MAKER";
-
         lastAction = "BM_APPROVED_TO_CREDIT_MAKER";
-
         lastRemarks =
           dto?.remarks ||
           "BM approved application and submitted it to Credit Maker.";
@@ -1595,6 +1684,7 @@ export class ApplicationsService {
       const movement = await this.workflowTransitions.move({
         applicationId,
         action: workflowAction,
+        assignedToUserId,
         remarks: lastRemarks,
         payload: dto,
         actor,
@@ -1602,6 +1692,18 @@ export class ApplicationsService {
       });
 
       const saved = movement.data.application;
+      const now = new Date();
+      saved.bmRemarks = lastRemarks;
+      saved.bmDecidedAt = now;
+      saved.bmDecidedBy = actor?.id ? Number(actor.id) : null;
+      if (chosenPartner) {
+        saved.sentToPartnerId = Number(chosenPartner.id);
+        saved.sentToPartnerAt = now;
+        saved.sentToPartnerBy = actor?.id ? Number(actor.id) : null;
+        saved.partnerRemarks =
+          String(dto?.partnerRemarks || "").trim() || lastRemarks;
+      }
+      await manager.save(Application, saved);
 
       let workflow = await manager.findOne(Workflow, {
         where: {
@@ -1669,6 +1771,8 @@ export class ApplicationsService {
         message = "Application rejected by BM.";
       } else if (decision === "HOLD_QUERY" || decision === "QUERY") {
         message = "Application returned to RM with a BM query.";
+      } else if (chosenPartner) {
+        message = `Application approved by BM and sent to partner ${chosenPartner.name}.`;
       } else {
         message =
           "Application approved by BM and submitted to Credit Maker successfully.";
@@ -2056,11 +2160,36 @@ export class ApplicationsService {
 
   async workflowHistory(applicationId: number, actor?: Actor) {
     await this.findOne(applicationId, actor);
+    const rows = await this.history
+      .createQueryBuilder("wh")
+      .leftJoin("users", "actorUser", "actorUser.id = wh.action_by")
+      .select([
+        "wh.id AS id",
+        "wh.application_id AS applicationId",
+        "wh.from_role AS fromRole",
+        "wh.to_role AS toRole",
+        "wh.action AS action",
+        "wh.remarks AS remarks",
+        "wh.action_by AS actionBy",
+        "actorUser.name AS actionByName",
+        "wh.created_at AS createdAt",
+      ])
+      .where("wh.application_id = :applicationId", { applicationId })
+      .orderBy("wh.id", "DESC")
+      .getRawMany();
+
     return {
-      data: await this.history.find({
-        where: { applicationId },
-        order: { id: "DESC" },
-      }),
+      data: rows.map((row) => ({
+        id: Number(row.id),
+        applicationId: Number(row.applicationId),
+        fromRole: row.fromRole || null,
+        toRole: row.toRole || null,
+        action: row.action || null,
+        remarks: row.remarks || "",
+        actionBy: row.actionBy ? Number(row.actionBy) : null,
+        actionByName: row.actionByName || null,
+        createdAt: row.createdAt,
+      })),
     };
   }
 

@@ -34,6 +34,7 @@ import {
   FaCalendarCheck,
   FaFileInvoiceDollar,
   FaLockOpen,
+  FaMicrophone,
 } from "react-icons/fa";
 import { Building2 } from "lucide-react";
 import { useAuth } from "../../hooks/useAuth";
@@ -60,8 +61,7 @@ const rolesConfig = {
           Icon: FaMapMarkerAlt,
         },
         { to: "/kyc-documents", label: "KYC & Documents", Icon: FaFolderOpen },
-
-        // { to: "/submit-bm", label: "Submit to BM", Icon: FaPaperPlane },
+        { to: "/submit-bm", label: "Submit to BM", Icon: FaPaperPlane },
       ],
     },
   ],
@@ -124,6 +124,16 @@ const rolesConfig = {
           Icon: FaSitemap,
         },
         {
+          to: "/bmReview",
+          label: "BM Review & Partners",
+          Icon: FaShieldAlt,
+        },
+        {
+          to: "/bmApproved",
+          label: "Sent to Partners",
+          Icon: FaHandshake,
+        },
+        {
           to: "/unlock-approvals",
           label: "Unlock Approvals",
           Icon: FaLockOpen,
@@ -152,7 +162,8 @@ const rolesConfig = {
       items: [
         { to: "/admin/hierarchy", label: "My Team & Hierarchy", Icon: FaSitemap },
         { to: "/my-leads", label: "Team Leads", Icon: FaFileAlt },
-        { to: "/bmReview", label: "BM Pending Cases", Icon: FaBriefcase },
+        { to: "/bmReview", label: "BM Review & Partners", Icon: FaBriefcase },
+        { to: "/bmApproved", label: "Sent to Partners", Icon: FaHandshake },
         { to: "/unlock-approvals", label: "Unlock Approvals", Icon: FaLockOpen },
         { to: "/audit", label: "Audit Trail", Icon: FaHistory },
       ],
@@ -169,7 +180,8 @@ const rolesConfig = {
       items: [
         { to: "/admin/hierarchy", label: "My Team & Hierarchy", Icon: FaSitemap },
         { to: "/my-leads", label: "Cluster Leads", Icon: FaFileAlt },
-        { to: "/bmReview", label: "BM Pending Cases", Icon: FaBriefcase },
+        { to: "/bmReview", label: "BM Review & Partners", Icon: FaBriefcase },
+        { to: "/bmApproved", label: "Sent to Partners", Icon: FaHandshake },
         { to: "/unlock-approvals", label: "Unlock Approvals", Icon: FaLockOpen },
         { to: "/audit", label: "Audit Trail", Icon: FaHistory },
       ],
@@ -185,23 +197,13 @@ const rolesConfig = {
     {
       category: "MODULES",
       items: [
-        { to: "/my-leads", label: "My Leads", Icon: FaFileAlt },
+        { to: "/bmReview", label: "BM Review & Partners", Icon: FaShieldAlt },
+        { to: "/bmApproved", label: "Sent to Partners", Icon: FaHandshake },
+        { to: "/my-leads", label: "Team Leads", Icon: FaFileAlt },
         { to: "/create-lead", label: "Create Lead", Icon: FaUserPlus },
-
+        { to: "/customer-visit", label: "Field Visits", Icon: FaMapMarkerAlt },
         { to: "/kyc-documents", label: "KYC & Documents", Icon: FaFolderOpen },
-        {
-          to: "/charges-receipts",
-          label: "Charges & Receipts",
-          Icon: FaReceipt,
-        },
-        {
-          to: "/payment-management",
-
-          label: "Payment Management",
-          Icon: FaCreditCard,
-        },
         { to: "/unlock-approvals", label: "Unlock Approvals", Icon: FaLockOpen },
-        { to: "/submit-bm", label: "Submit to CM", Icon: FaPaperPlane },
       ],
     },
   ],
@@ -558,6 +560,16 @@ const rolesConfig = {
         },
       ],
     },
+    {
+      category: "TOOLS",
+      items: [
+        {
+          to: "/transcribe",
+          label: "Transcribe Audio",
+          Icon: FaMicrophone,
+        },
+      ],
+    },
   ],
 
 }
@@ -568,6 +580,7 @@ const groupOrder = [
   "ATTENDANCE",
   "CLAIMS",
   "MODULES",
+  "TOOLS",
   "REFERENCE",
   "LEGAL_PAYMENT_MODULES",
   "ADMINISTRATION",
