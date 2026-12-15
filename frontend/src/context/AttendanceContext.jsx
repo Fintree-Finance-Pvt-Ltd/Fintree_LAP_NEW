@@ -7,6 +7,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { useDispatch } from "react-redux";
+import { clearCredentials } from "../features/auth/authSlice.js";
 import { attendanceApi } from "../features/attendance/attendanceApi.js";
 import { useAuth } from "../hooks/useAuth.js";
 import { saveLastKnownCoords } from "../utils/geoUtils.js";
@@ -31,7 +33,10 @@ function getDistanceMeters(lat1, lon1, lat2, lon2) {
 }
 
 export function AttendanceProvider({ children }) {
+  const dispatch = useDispatch();
   const { user, isAuthenticated } = useAuth();
+  const roles = (user?.roles ?? []).map((r) => String(r).toUpperCase());
+  const isRmUser = roles.includes("RM") && !roles.includes("ADMIN");
 
   const [statusLoading, setStatusLoading] = useState(false);
   const [isWorkStarted, setIsWorkStarted] = useState(false);
@@ -68,6 +73,14 @@ export function AttendanceProvider({ children }) {
       const res = await attendanceApi.getTodayStatus();
       const data = res?.data || res;
 
+      if (data?.isLoginLocked) {
+        dispatch(clearCredentials());
+        if (window.location.pathname !== "/login") {
+          window.location.assign("/login");
+        }
+        return;
+      }
+
       const started = Boolean(data?.isWorkStarted);
       const ended = Boolean(data?.isWorkEnded);
 
@@ -79,8 +92,8 @@ export function AttendanceProvider({ children }) {
       const dismissedKey = `lap_attendance_dismissed_${todayStr}_${user.id}`;
       const isDismissed = sessionStorage.getItem(dismissedKey) === "true";
 
-      // Auto-open popup on login if user has not started work today
-      if (!started && !isDismissed) {
+      // Auto-open popup on login if user has not started work today (mandatory for RM)
+      if (!started && (isRmUser || !isDismissed)) {
         setShowStartModal(true);
       } else {
         setShowStartModal(false);
@@ -96,7 +109,7 @@ export function AttendanceProvider({ children }) {
     } finally {
       setStatusLoading(false);
     }
-  }, [isAuthenticated, user?.id]);
+  }, [isAuthenticated, user?.id, isRmUser, dispatch]);
 
   useEffect(() => {
     if (isAuthenticated && user?.id) {
@@ -463,6 +476,8 @@ export function AttendanceProvider({ children }) {
     () => ({
       isWorkStarted,
       isWorkEnded,
+      isRmUser,
+      canPerformWork: !isRmUser || (isWorkStarted && !isWorkEnded),
       attendanceRecord,
       currentCoords,
       statusLoading,
@@ -482,6 +497,7 @@ export function AttendanceProvider({ children }) {
     [
       isWorkStarted,
       isWorkEnded,
+      isRmUser,
       attendanceRecord,
       currentCoords,
       statusLoading,

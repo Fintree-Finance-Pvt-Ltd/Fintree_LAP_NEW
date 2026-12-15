@@ -53,6 +53,11 @@ sandboxClient.interceptors.response.use(
 
 export const rmApi = {
   // =========================
+  // PRODUCTS (Assigned to logged-in user)
+  // =========================
+  myProducts: () => apiClient.get("/products/my"),
+
+  // =========================
   // DASHBOARD
   // =========================
   dashboard: () => apiClient.get("/rm/dashboard"),

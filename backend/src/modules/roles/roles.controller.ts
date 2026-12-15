@@ -16,6 +16,7 @@ export class RolesController {
   async findAll(): Promise<
     Array<{
       id: number;
+      code: string;
       name: string;
     }>
   > {

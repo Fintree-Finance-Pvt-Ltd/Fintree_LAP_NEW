@@ -766,10 +766,15 @@ export default function FieldVisits() {
   const roles = normalizeRoles(user);
 
   const isRM = roles.includes("RM");
+  const isBM =
+    roles.includes("BM") ||
+    roles.includes("CLUSTER_MANAGER") ||
+    roles.includes("STATE_HEAD") ||
+    roles.includes("ADMIN");
   const isValuation =
     roles.includes("VALUATION") || roles.includes("VALUTION");
 
-  const canSelectApplication = isRM || isValuation;
+  const canSelectApplication = isRM || isBM || isValuation;
 
   const [message, setMessage] = useState(null);
   const [visitForms, setVisitForms] = useState({});

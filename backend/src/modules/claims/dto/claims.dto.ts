@@ -5,6 +5,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -34,10 +35,14 @@ export class CreateClaimDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
+  @Min(0)
   taxAmount?: number;
 
   @IsNotEmpty()
   @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'expenseDate must be in YYYY-MM-DD format.',
+  })
   @MaxLength(10)
   expenseDate: string; // YYYY-MM-DD
 

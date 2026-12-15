@@ -2,6 +2,7 @@ import { getStepIcon, IndianFlag } from "../ui/CreateLeadUI.jsx";
 
 export default function Step6ReviewSubmit({
   formData,
+  selectedProductName = "",
   setCurrentStep,
   coApplicants,
   contactPersons,
@@ -83,6 +84,20 @@ export default function Step6ReviewSubmit({
           </div>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
             <div>
+              <dt className="text-slate-400 font-medium">Loan Product</dt>
+              <dd className="font-bold text-indigo-700">
+                {selectedProductName || "—"}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-slate-400 font-medium">Requested Amount</dt>
+              <dd className="font-bold text-slate-800">
+                {formData.requestedAmount
+                  ? `₹${Number(formData.requestedAmount).toLocaleString("en-IN")}`
+                  : "—"}
+              </dd>
+            </div>
+            <div>
               <dt className="text-slate-400 font-medium">Full Name</dt>
               <dd className="font-semibold text-slate-800">
                 {formData.customerName || "—"}
@@ -111,7 +126,9 @@ export default function Step6ReviewSubmit({
               <dt className="text-slate-400 font-medium">Aadhaar Number</dt>
               <dd className="font-semibold text-slate-800 font-mono">
                 {formData.aadhaarNumber
-                  ? `•••• •••• ${formData.aadhaarNumber.slice(-4)}`
+                  ? formData.aadhaarNumber.length <= 4
+                    ? `XXXX-XXXX-${formData.aadhaarNumber}`
+                    : `•••• •••• ${formData.aadhaarNumber.slice(-4)}`
                   : "—"}
               </dd>
             </div>

@@ -63,18 +63,24 @@ export default function ClaimsManagementPage() {
       .filter(Boolean);
   }, [user]);
 
-  const isAdmin = useMemo(() => {
-    if (user?.email && user.email.toLowerCase().includes("admin")) return true;
-    return userRoles.includes("ADMIN");
-  }, [userRoles, user?.email]);
+  const isAdmin = useMemo(() => userRoles.includes("ADMIN"), [userRoles]);
+
+  const canApprove = useMemo(
+    () =>
+      isAdmin ||
+      userRoles.includes("STATE_HEAD") ||
+      userRoles.includes("CLUSTER_MANAGER") ||
+      userRoles.includes("BM"),
+    [isAdmin, userRoles],
+  );
 
   useEffect(() => {
-    if (isAdmin) {
+    if (canApprove) {
       setActiveTab("approvals");
     } else {
       setActiveTab("my");
     }
-  }, [isAdmin]);
+  }, [canApprove]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -86,7 +92,7 @@ export default function ClaimsManagementPage() {
         ),
       ];
 
-      if (isAdmin) {
+      if (canApprove) {
         promises.push(claimsApi.getAllClaims({ limit: 300 }));
       }
 
@@ -104,7 +110,7 @@ export default function ClaimsManagementPage() {
         setStats(raw);
       }
 
-      if (isAdmin && results[2] && results[2].status === "fulfilled") {
+      if (canApprove && results[2] && results[2].status === "fulfilled") {
         const raw =
           results[2].value?.data?.data ?? results[2].value?.data ?? [];
         setAllClaims(Array.isArray(raw) ? raw : []);
@@ -114,7 +120,7 @@ export default function ClaimsManagementPage() {
     } finally {
       setLoading(false);
     }
-  }, [isAdmin, selectedMonth]);
+  }, [canApprove, selectedMonth]);
 
   useEffect(() => {
     loadData();
@@ -175,7 +181,7 @@ export default function ClaimsManagementPage() {
   // Dynamically compute stats based on tab & role & selected month
   const currentStats = useMemo(() => {
     const targetClaims =
-      isAdmin && activeTab === "approvals"
+      canApprove && activeTab === "approvals"
         ? monthFilteredAllClaims
         : monthFilteredMyClaims;
     const pending = targetClaims.filter((c) => c.status === "PENDING").length;
@@ -219,14 +225,14 @@ export default function ClaimsManagementPage() {
       approvedPct,
       pendingPct,
       rejectedPct,
-      isOrgLevel: isAdmin && activeTab === "approvals",
+      isOrgLevel: canApprove && activeTab === "approvals",
     };
-  }, [isAdmin, activeTab, monthFilteredAllClaims, monthFilteredMyClaims]);
+  }, [canApprove, activeTab, monthFilteredAllClaims, monthFilteredMyClaims]);
 
   // Export current claims view to CSV
   const handleExportCSV = () => {
     const targetClaims =
-      isAdmin && activeTab === "approvals"
+      canApprove && activeTab === "approvals"
         ? monthFilteredAllClaims
         : monthFilteredMyClaims;
     if (targetClaims.length === 0) {
@@ -239,15 +245,17 @@ export default function ClaimsManagementPage() {
       "Title",
       "Category",
       "Employee Name",
-      "Employee Email",
+      "Employee Mobile",
       "Amount (INR)",
       "Tax Amount",
       "Expense Date",
       "Merchant",
       "Invoice Number",
       "Status",
+      "Approved By",
+      "Rejected By",
       "Payment Status",
-      "Admin Remarks",
+      "Remarks",
     ];
 
     const rows = targetClaims.map((c) => [
@@ -255,23 +263,24 @@ export default function ClaimsManagementPage() {
       `"${(c.title || "").replace(/"/g, '""')}"`,
       `"${c.category || ""}"`,
       `"${c.user?.name || ""}"`,
-      `"${c.user?.email || ""}"`,
+      `"${c.user?.mobile || ""}"`,
       c.amount || 0,
       c.taxAmount || 0,
       `"${c.expenseDate || ""}"`,
       `"${(c.merchantName || "").replace(/"/g, '""')}"`,
       `"${(c.invoiceNumber || "").replace(/"/g, '""')}"`,
       `"${c.status || ""}"`,
+      `"${c.approver?.name || ""}"`,
+      `"${c.rejector?.name || ""}"`,
       `"${c.paymentStatus || "UNPAID"}"`,
       `"${(c.adminRemarks || "").replace(/"/g, '""')}"`,
     ]);
 
-    const csvContent =
-      "data:text/csv;charset=utf-8," +
-      [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
+    const csvContent = [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
+    link.setAttribute("href", url);
     link.setAttribute(
       "download",
       `Claims_Report_${selectedMonth}_${new Date().toISOString().slice(0, 10)}.csv`,
@@ -279,6 +288,7 @@ export default function ClaimsManagementPage() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -529,20 +539,20 @@ export default function ClaimsManagementPage() {
         </div>
       </div>
 
-      {/* Admin Tab Switcher */}
-      {isAdmin && (
-        <div className="flex items-center gap-2 border-b border-slate-200">
+      {/* Manager / Admin Tab Switcher */}
+      {canApprove && (
+        <div className="flex items-center gap-2 overflow-x-auto border-b border-slate-200">
           <button
             type="button"
             onClick={() => setActiveTab("approvals")}
-            className={`flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-bold transition cursor-pointer ${
+            className={`flex shrink-0 items-center gap-2 border-b-2 px-4 py-3 text-xs font-bold transition cursor-pointer ${
               activeTab === "approvals"
                 ? "border-blue-600 text-blue-600"
                 : "border-transparent text-slate-500 hover:text-slate-800"
             }`}
           >
             <FiUserCheck className="h-4 w-4" />
-            <span>Admin Approvals Queue</span>
+            <span>{isAdmin ? "Admin Approvals Queue" : "Team Approvals Queue"}</span>
             {pendingApprovalsCount > 0 && (
               <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-white shadow-2xs">
                 {pendingApprovalsCount}
@@ -553,7 +563,7 @@ export default function ClaimsManagementPage() {
           <button
             type="button"
             onClick={() => setActiveTab("my")}
-            className={`flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-bold transition cursor-pointer ${
+            className={`flex shrink-0 items-center gap-2 border-b-2 px-4 py-3 text-xs font-bold transition cursor-pointer ${
               activeTab === "my"
                 ? "border-blue-600 text-blue-600"
                 : "border-transparent text-slate-500 hover:text-slate-800"
@@ -569,7 +579,7 @@ export default function ClaimsManagementPage() {
       )}
 
       {/* Main Tab Content */}
-      {activeTab === "approvals" && isAdmin ? (
+      {activeTab === "approvals" && canApprove ? (
         <ClaimApprovalsTable
           claims={monthFilteredAllClaims}
           allClaimsRaw={allClaims}
@@ -577,6 +587,7 @@ export default function ClaimsManagementPage() {
           onMonthChange={setSelectedMonth}
           isLoading={loading}
           onRefresh={loadData}
+          canManagePayment={isAdmin}
         />
       ) : (
         <MyClaimsList

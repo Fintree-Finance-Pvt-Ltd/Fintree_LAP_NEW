@@ -8,12 +8,15 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     const request = ctx.getRequest();
     const status = exception instanceof HttpException ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
     const body = exception instanceof HttpException ? exception.getResponse() : {};
+    const bodyObj = typeof body === 'object' && body !== null ? (body as Record<string, any>) : {};
+
     response.status(status).json({
       success: false,
-      message: typeof body === 'object' && body && 'message' in body ? body.message : 'Internal server error',
-      errorCode: status === 400 ? 'VALIDATION_ERROR' : 'REQUEST_FAILED',
-      errors: typeof body === 'object' && body && 'message' in body ? body.message : [],
-      requestId: request.requestId
+      message: bodyObj.message ?? (typeof body === 'string' ? body : 'Internal server error'),
+      errorCode: bodyObj.errorCode ?? bodyObj.code ?? (status === 400 ? 'VALIDATION_ERROR' : 'REQUEST_FAILED'),
+      data: bodyObj.data ?? null,
+      errors: bodyObj.errors ?? bodyObj.message ?? [],
+      requestId: request.requestId,
     });
   }
 }

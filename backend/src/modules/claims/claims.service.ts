@@ -7,7 +7,10 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository, In } from 'typeorm';
+import { Not, DataSource, Repository, In } from 'typeorm';
+import { RoleCode } from '../../common/enums/role.enum';
+import { AuditLog } from '../audit/entities/audit-log.entity';
+import { HierarchyService } from '../hierarchy/hierarchy.service';
 import {
   ApproveClaimDto,
   BulkApproveClaimsDto,
@@ -34,8 +37,63 @@ export class ClaimsService implements OnModuleInit {
     private readonly claimRepo: Repository<LapClaim>,
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
+    @InjectRepository(AuditLog)
+    private readonly auditLogRepo: Repository<AuditLog>,
     private readonly dataSource: DataSource,
+    private readonly hierarchyService: HierarchyService,
   ) {}
+
+  private async logAudit(
+    action: string,
+    claim: Partial<LapClaim>,
+    actorId: number,
+    extra: Record<string, any> = {},
+  ) {
+    try {
+      await this.auditLogRepo.save(
+        this.auditLogRepo.create({
+          action,
+          entityName: 'lap_claims',
+          entityId: Number(claim.id),
+          createdBy: Number(actorId),
+          snapshot: {
+            claimId: Number(claim.id),
+            claimNumber: claim.claimNumber,
+            claimantId: claim.userId ? Number(claim.userId) : null,
+            title: claim.title,
+            category: claim.category,
+            amount: Number(claim.amount || 0),
+            status: claim.status,
+            paymentStatus: claim.paymentStatus,
+            ...extra,
+          },
+        }),
+      );
+    } catch (err: any) {
+      this.logger.warn(`Failed to write claim audit log (${action}): ${err?.message}`);
+    }
+  }
+
+  private getTodayIstDate(): string {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+    }).format(new Date());
+  }
+
+  private async getAuthorizedTeamIds(
+    actor?: { id: number; roles?: string[] },
+  ): Promise<{ isAdmin: boolean; teamIds: number[] }> {
+    const roles = (actor?.roles ?? []).map((r) => String(r).toUpperCase());
+    const isAdmin = !actor?.id || roles.includes(RoleCode.ADMIN);
+    if (isAdmin) {
+      return { isAdmin: true, teamIds: [] };
+    }
+    const teamIds = await this.hierarchyService.getSubordinateIds(
+      Number(actor!.id),
+      false,
+    );
+    return { isAdmin: false, teamIds };
+  }
 
   async onModuleInit() {
     try {
@@ -91,9 +149,11 @@ export class ClaimsService implements OnModuleInit {
   private async generateClaimNumber(): Promise<string> {
     const year = new Date().getFullYear();
     const prefix = `CLM-${year}-`;
-    const count = await this.claimRepo.count();
-    const sequence = String(count + 1).padStart(4, '0');
-    let candidate = `${prefix}${sequence}`;
+    const rows = await this.dataSource.query(
+      `SELECT COALESCE(MAX(id), 0) AS maxId FROM lap_claims`,
+    );
+    const nextSeq = Number(rows?.[0]?.maxId ?? 0) + 1;
+    let candidate = `${prefix}${String(nextSeq).padStart(4, '0')}`;
 
     const exists = await this.claimRepo.findOne({ where: { claimNumber: candidate } });
     if (exists) {
@@ -109,6 +169,59 @@ export class ClaimsService implements OnModuleInit {
     userId: number,
     dto: CreateClaimDto,
   ): Promise<{ success: boolean; data: LapClaim; message: string }> {
+    const todayIst = this.getTodayIstDate();
+    if (dto.expenseDate > todayIst) {
+      throw new BadRequestException(
+        'Expense date cannot be in the future.',
+      );
+    }
+
+    const amount = Number(dto.amount);
+    const taxAmount = Number(dto.taxAmount ?? 0);
+    if (taxAmount < 0 || taxAmount > amount) {
+      throw new BadRequestException(
+        'Tax amount must be between 0 and the total claim amount.',
+      );
+    }
+
+    if (amount > 500 && !dto.receiptUrl?.trim()) {
+      throw new BadRequestException(
+        'Bill / receipt attachment is mandatory for expense claims above ₹500.',
+      );
+    }
+
+    const cleanInvoice = dto.invoiceNumber?.trim();
+    if (cleanInvoice) {
+      const duplicateByInvoice = await this.claimRepo
+        .createQueryBuilder('c')
+        .where('c.userId = :userId', { userId })
+        .andWhere('LOWER(TRIM(c.invoiceNumber)) = LOWER(:inv)', { inv: cleanInvoice })
+        .andWhere('c.expenseDate = :expenseDate', { expenseDate: dto.expenseDate })
+        .andWhere('c.status != :cancelled', { cancelled: ClaimStatus.CANCELLED })
+        .getOne();
+
+      if (duplicateByInvoice) {
+        throw new BadRequestException(
+          `Duplicate invoice detected: Claim ${duplicateByInvoice.claimNumber} already exists for invoice #${cleanInvoice} on ${dto.expenseDate}.`,
+        );
+      }
+    }
+
+    const duplicateSameDayAmount = await this.claimRepo.findOne({
+      where: {
+        userId,
+        category: dto.category,
+        expenseDate: dto.expenseDate,
+        amount,
+        status: Not(ClaimStatus.CANCELLED),
+      },
+    });
+    if (duplicateSameDayAmount && duplicateSameDayAmount.title.trim().toLowerCase() === dto.title.trim().toLowerCase()) {
+      throw new BadRequestException(
+        `A matching claim (${duplicateSameDayAmount.claimNumber}) for this expense already exists.`,
+      );
+    }
+
     const claimNumber = await this.generateClaimNumber();
 
     const claim = this.claimRepo.create({
@@ -121,10 +234,12 @@ export class ClaimsService implements OnModuleInit {
     });
 
     const saved = await this.claimRepo.save(claim);
+    await this.logAudit('CLAIM_SUBMITTED', saved, userId);
+
     return {
       success: true,
       data: saved,
-      message: `Claim ${claimNumber} submitted successfully. Pending admin approval.`,
+      message: `Claim ${claimNumber} submitted successfully. Pending manager/admin approval.`,
     };
   }
 
@@ -138,6 +253,8 @@ export class ClaimsService implements OnModuleInit {
     const qb = this.claimRepo
       .createQueryBuilder('claim')
       .leftJoinAndSelect('claim.user', 'user')
+      .leftJoinAndSelect('claim.approver', 'approver')
+      .leftJoinAndSelect('claim.rejector', 'rejector')
       .where('claim.userId = :userId', { userId })
       .orderBy('claim.createdAt', 'DESC');
 
@@ -181,11 +298,23 @@ export class ClaimsService implements OnModuleInit {
    */
   async getAllClaims(
     query: QueryClaimsDto,
+    actor?: { id: number; roles?: string[] },
   ): Promise<{ success: boolean; data: LapClaim[]; total: number }> {
     const qb = this.claimRepo
       .createQueryBuilder('claim')
       .leftJoinAndSelect('claim.user', 'user')
+      .leftJoinAndSelect('claim.approver', 'approver')
+      .leftJoinAndSelect('claim.rejector', 'rejector')
       .orderBy('claim.createdAt', 'DESC');
+
+    const { isAdmin, teamIds } = await this.getAuthorizedTeamIds(actor);
+
+    if (!isAdmin) {
+      if (!teamIds.length) {
+        return { success: true, data: [], total: 0 };
+      }
+      qb.andWhere('claim.userId IN (:...teamIds)', { teamIds });
+    }
 
     if (query.status) {
       qb.andWhere('claim.status = :status', { status: query.status });
@@ -214,7 +343,7 @@ export class ClaimsService implements OnModuleInit {
 
     if (query.search) {
       qb.andWhere(
-        '(claim.title LIKE :search OR claim.claimNumber LIKE :search OR claim.merchantName LIKE :search OR claim.invoiceNumber LIKE :search OR user.name LIKE :search OR user.email LIKE :search)',
+        '(claim.title LIKE :search OR claim.claimNumber LIKE :search OR claim.merchantName LIKE :search OR claim.invoiceNumber LIKE :search OR user.name LIKE :search OR user.mobile LIKE :search OR user.email LIKE :search)',
         { search: `%${query.search}%` },
       );
     }
@@ -235,15 +364,76 @@ export class ClaimsService implements OnModuleInit {
   /**
    * Get single claim by ID
    */
-  async getClaimById(id: number): Promise<LapClaim> {
+  async getClaimById(
+    id: number,
+    actor?: { id: number; roles?: string[] },
+  ): Promise<LapClaim> {
     const claim = await this.claimRepo.findOne({
       where: { id },
-      relations: ['user'],
+      relations: ['user', 'approver', 'rejector', 'updatedByUser'],
     });
     if (!claim) {
       throw new NotFoundException(`Claim with ID ${id} not found`);
     }
+
+    if (actor?.id) {
+      const { isAdmin, teamIds } = await this.getAuthorizedTeamIds(actor);
+      const isOwner = Number(claim.userId) === Number(actor.id);
+      if (!isAdmin && !isOwner && !teamIds.includes(Number(claim.userId))) {
+        throw new ForbiddenException(
+          'You do not have permission to view this expense claim.',
+        );
+      }
+    }
+
     return claim;
+  }
+
+  async getClaimAuditTrail(
+    id: number,
+    actor?: { id: number; roles?: string[] },
+  ) {
+    await this.getClaimById(id, actor);
+
+    const rows: Array<Record<string, any>> = await this.dataSource.query(
+      `
+      SELECT
+        al.id,
+        al.action,
+        al.snapshot,
+        al.created_by AS createdBy,
+        al.created_at AS createdAt,
+        u.name AS actorName,
+        u.mobile AS actorMobile
+      FROM audit_logs al
+      LEFT JOIN users u ON u.id = al.created_by
+      WHERE al.entity_name = 'lap_claims' AND al.entity_id = ?
+      ORDER BY al.id DESC
+      `,
+      [Number(id)],
+    );
+
+    return {
+      success: true,
+      data: rows.map((row) => ({
+        id: Number(row.id),
+        action: row.action,
+        createdBy: row.createdBy ? Number(row.createdBy) : null,
+        actorName: row.actorName ?? null,
+        actorMobile: row.actorMobile ?? null,
+        createdAt: row.createdAt,
+        snapshot:
+          typeof row.snapshot === 'string'
+            ? (() => {
+                try {
+                  return JSON.parse(row.snapshot);
+                } catch {
+                  return row.snapshot;
+                }
+              })()
+            : row.snapshot ?? null,
+      })),
+    };
   }
 
   /**
@@ -253,8 +443,24 @@ export class ClaimsService implements OnModuleInit {
     id: number,
     adminId: number,
     dto: ApproveClaimDto,
+    actor?: { id: number; roles?: string[] },
   ): Promise<{ success: boolean; data: LapClaim; message: string }> {
     const claim = await this.getClaimById(id);
+
+    const roles = (actor?.roles ?? []).map((r) => String(r).toUpperCase());
+    const isAdmin = roles.includes(RoleCode.ADMIN);
+    if (!isAdmin && actor?.id) {
+      if (Number(claim.userId) === Number(actor.id)) {
+        throw new ForbiddenException('You cannot approve your own claim.');
+      }
+      const teamIds = await this.hierarchyService.getSubordinateIds(
+        Number(actor.id),
+        false,
+      );
+      if (!teamIds.includes(Number(claim.userId))) {
+        throw new ForbiddenException('You can only approve claims for your reporting team.');
+      }
+    }
 
     if (claim.status !== ClaimStatus.PENDING) {
       throw new BadRequestException(
@@ -263,12 +469,15 @@ export class ClaimsService implements OnModuleInit {
     }
 
     claim.status = ClaimStatus.APPROVED;
-    claim.adminRemarks = dto.adminRemarks || claim.adminRemarks || 'Approved by Admin';
+    claim.adminRemarks = dto.adminRemarks || claim.adminRemarks || 'Approved';
     claim.approvedBy = adminId;
     claim.approvedAt = new Date();
     claim.updatedBy = adminId;
 
     const saved = await this.claimRepo.save(claim);
+    await this.logAudit('CLAIM_APPROVED', saved, adminId, {
+      adminRemarks: saved.adminRemarks,
+    });
     return {
       success: true,
       data: saved,
@@ -277,14 +486,30 @@ export class ClaimsService implements OnModuleInit {
   }
 
   /**
-   * Admin: Reject claim
+   * Admin / Reporting Manager: Reject claim
    */
   async rejectClaim(
     id: number,
     adminId: number,
     dto: RejectClaimDto,
+    actor?: { id: number; roles?: string[] },
   ): Promise<{ success: boolean; data: LapClaim; message: string }> {
     const claim = await this.getClaimById(id);
+
+    const roles = (actor?.roles ?? []).map((r) => String(r).toUpperCase());
+    const isAdmin = roles.includes(RoleCode.ADMIN);
+    if (!isAdmin && actor?.id) {
+      if (Number(claim.userId) === Number(actor.id)) {
+        throw new ForbiddenException('You cannot reject your own claim.');
+      }
+      const teamIds = await this.hierarchyService.getSubordinateIds(
+        Number(actor.id),
+        false,
+      );
+      if (!teamIds.includes(Number(claim.userId))) {
+        throw new ForbiddenException('You can only reject claims for your reporting team.');
+      }
+    }
 
     if (claim.status !== ClaimStatus.PENDING) {
       throw new BadRequestException(
@@ -303,6 +528,9 @@ export class ClaimsService implements OnModuleInit {
     claim.updatedBy = adminId;
 
     const saved = await this.claimRepo.save(claim);
+    await this.logAudit('CLAIM_REJECTED', saved, adminId, {
+      adminRemarks: saved.adminRemarks,
+    });
     return {
       success: true,
       data: saved,
@@ -311,11 +539,12 @@ export class ClaimsService implements OnModuleInit {
   }
 
   /**
-   * Admin: Bulk approve pending claims
+   * Admin / Reporting Manager: Bulk approve pending claims
    */
   async bulkApproveClaims(
     adminId: number,
     dto: BulkApproveClaimsDto,
+    actor?: { id: number; roles?: string[] },
   ): Promise<{ success: boolean; updatedCount: number; message: string }> {
     if (!dto.claimIds || !dto.claimIds.length) {
       throw new BadRequestException('Please provide at least one claim ID to approve.');
@@ -332,7 +561,21 @@ export class ClaimsService implements OnModuleInit {
       throw new BadRequestException('No eligible pending claims found to approve.');
     }
 
-    const remarks = dto.adminRemarks?.trim() || 'Bulk Approved by Admin';
+    const { isAdmin, teamIds } = await this.getAuthorizedTeamIds(actor);
+    if (!isAdmin && actor?.id) {
+      const unauthorized = pendingClaims.find(
+        (c) =>
+          Number(c.userId) === Number(actor.id) ||
+          !teamIds.includes(Number(c.userId)),
+      );
+      if (unauthorized) {
+        throw new ForbiddenException(
+          'Bulk approval contains claims outside your reporting team or your own claim.',
+        );
+      }
+    }
+
+    const remarks = dto.adminRemarks?.trim() || 'Bulk Approved';
     const now = new Date();
 
     for (const claim of pendingClaims) {
@@ -344,6 +587,12 @@ export class ClaimsService implements OnModuleInit {
     }
 
     await this.claimRepo.save(pendingClaims);
+    for (const claim of pendingClaims) {
+      await this.logAudit('CLAIM_APPROVED', claim, adminId, {
+        bulk: true,
+        adminRemarks: remarks,
+      });
+    }
 
     return {
       success: true,
@@ -353,11 +602,12 @@ export class ClaimsService implements OnModuleInit {
   }
 
   /**
-   * Admin: Bulk reject pending claims
+   * Admin / Reporting Manager: Bulk reject pending claims
    */
   async bulkRejectClaims(
     adminId: number,
     dto: BulkRejectClaimsDto,
+    actor?: { id: number; roles?: string[] },
   ): Promise<{ success: boolean; updatedCount: number; message: string }> {
     if (!dto.claimIds || !dto.claimIds.length) {
       throw new BadRequestException('Please provide at least one claim ID to reject.');
@@ -378,6 +628,20 @@ export class ClaimsService implements OnModuleInit {
       throw new BadRequestException('No eligible pending claims found to reject.');
     }
 
+    const { isAdmin, teamIds } = await this.getAuthorizedTeamIds(actor);
+    if (!isAdmin && actor?.id) {
+      const unauthorized = pendingClaims.find(
+        (c) =>
+          Number(c.userId) === Number(actor.id) ||
+          !teamIds.includes(Number(c.userId)),
+      );
+      if (unauthorized) {
+        throw new ForbiddenException(
+          'Bulk rejection contains claims outside your reporting team or your own claim.',
+        );
+      }
+    }
+
     const remarks = dto.adminRemarks.trim();
     const now = new Date();
 
@@ -390,6 +654,12 @@ export class ClaimsService implements OnModuleInit {
     }
 
     await this.claimRepo.save(pendingClaims);
+    for (const claim of pendingClaims) {
+      await this.logAudit('CLAIM_REJECTED', claim, adminId, {
+        bulk: true,
+        adminRemarks: remarks,
+      });
+    }
 
     return {
       success: true,
@@ -421,6 +691,7 @@ export class ClaimsService implements OnModuleInit {
     claim.updatedBy = userId;
 
     const saved = await this.claimRepo.save(claim);
+    await this.logAudit('CLAIM_CANCELLED', saved, userId);
     return {
       success: true,
       data: saved,
@@ -442,12 +713,19 @@ export class ClaimsService implements OnModuleInit {
       throw new BadRequestException('Payment status can only be updated for APPROVED claims.');
     }
 
+    const previousPaymentStatus = claim.paymentStatus;
     claim.paymentStatus = dto.paymentStatus;
     if (dto.paymentDate) claim.paymentDate = dto.paymentDate;
     if (dto.paymentReference) claim.paymentReference = dto.paymentReference;
     claim.updatedBy = adminId;
 
     const saved = await this.claimRepo.save(claim);
+    await this.logAudit('CLAIM_PAYMENT_UPDATED', saved, adminId, {
+      previousPaymentStatus,
+      paymentStatus: saved.paymentStatus,
+      paymentDate: saved.paymentDate,
+      paymentReference: saved.paymentReference,
+    });
     return {
       success: true,
       data: saved,
@@ -473,6 +751,15 @@ export class ClaimsService implements OnModuleInit {
     }
 
     if (
+      claim.status === ClaimStatus.APPROVED ||
+      claim.paymentStatus === PaymentStatus.PAID
+    ) {
+      throw new BadRequestException(
+        'Approved or paid claims cannot be deleted for audit compliance.',
+      );
+    }
+
+    if (
       !isAdmin &&
       claim.status !== ClaimStatus.PENDING &&
       claim.status !== ClaimStatus.CANCELLED
@@ -482,6 +769,7 @@ export class ClaimsService implements OnModuleInit {
       );
     }
 
+    await this.logAudit('CLAIM_DELETED', claim, userId);
     await this.claimRepo.remove(claim);
     return {
       success: true,
@@ -493,7 +781,9 @@ export class ClaimsService implements OnModuleInit {
    * Get stats / KPI counts & totals (Excludes CANCELLED claims from total expenses)
    */
   async getClaimStats(
-    userId?: number,
+    actor?: { id: number; roles?: string[] },
+    queryUserId?: string,
+    scope?: string,
     month?: string,
   ): Promise<{
     total: number;
@@ -507,8 +797,55 @@ export class ClaimsService implements OnModuleInit {
   }> {
     const qb = this.claimRepo.createQueryBuilder('claim');
 
-    if (userId) {
-      qb.andWhere('claim.userId = :userId', { userId });
+    const roles = (actor?.roles ?? []).map((r) => String(r).toUpperCase());
+    const isAdmin = roles.includes(RoleCode.ADMIN);
+    const isManager =
+      roles.includes(RoleCode.STATE_HEAD) ||
+      roles.includes(RoleCode.CLUSTER_MANAGER) ||
+      roles.includes(RoleCode.BM);
+
+    if (actor?.id) {
+      if ((scope === 'all' || queryUserId === 'all') && (isAdmin || isManager)) {
+        if (!isAdmin) {
+          const teamIds = await this.hierarchyService.getSubordinateIds(
+            Number(actor.id),
+            false,
+          );
+          if (!teamIds.length) {
+            return {
+              total: 0,
+              pending: 0,
+              approved: 0,
+              rejected: 0,
+              totalClaimedAmount: 0,
+              approvedAmount: 0,
+              pendingAmount: 0,
+              rejectedAmount: 0,
+            };
+          }
+          qb.andWhere('claim.userId IN (:...teamIds)', { teamIds });
+        }
+      } else if (
+        queryUserId &&
+        !isNaN(parseInt(queryUserId, 10)) &&
+        (isAdmin || isManager)
+      ) {
+        const requestedId = parseInt(queryUserId, 10);
+        if (!isAdmin) {
+          const teamIds = await this.hierarchyService.getSubordinateIds(
+            Number(actor.id),
+            true,
+          );
+          if (!teamIds.includes(requestedId)) {
+            throw new ForbiddenException(
+              'You do not have access to stats for this user.',
+            );
+          }
+        }
+        qb.andWhere('claim.userId = :userId', { userId: requestedId });
+      } else {
+        qb.andWhere('claim.userId = :userId', { userId: Number(actor.id) });
+      }
     }
 
     if (month) {

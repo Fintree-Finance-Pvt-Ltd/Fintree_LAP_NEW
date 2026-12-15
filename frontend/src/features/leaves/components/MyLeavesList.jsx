@@ -29,7 +29,9 @@ export default function MyLeavesList({
   const [cancellingId, setCancellingId] = useState(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
-  const [viewMode, setViewMode] = useState("table"); // "table" | "cards"
+  const [viewMode, setViewMode] = useState(() =>
+    typeof window !== "undefined" && window.innerWidth < 768 ? "cards" : "table",
+  ); // "table" | "cards"
 
   const filteredLeaves = useMemo(() => {
     return leaves.filter((leave) => {
@@ -254,7 +256,17 @@ export default function MyLeavesList({
                         {leave.adminRemarks ? (
                           <div className="flex items-start gap-1.5 text-[11px] text-slate-600 bg-slate-50 p-2 rounded-lg border border-slate-100">
                             <FiMessageSquare className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" />
-                            <span className="italic">"{leave.adminRemarks}"</span>
+                            <div>
+                              <span className="italic block">"{leave.adminRemarks}"</span>
+                              {leave.approvedByUser?.name && (
+                                <span className="text-[10px] text-slate-400 mt-0.5 block">
+                                  By {leave.approvedByUser.name}
+                                  {leave.approvedAt
+                                    ? ` • ${new Date(leave.approvedAt).toLocaleDateString("en-IN")}`
+                                    : ""}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         ) : (
                           <span className="text-slate-400 text-[11px] italic">No remarks yet</span>
@@ -379,6 +391,14 @@ export default function MyLeavesList({
                     <div className="text-[11px] text-slate-600 bg-slate-50 p-2.5 rounded-lg border border-slate-100">
                       <strong className="text-slate-700 font-semibold">Remarks: </strong>
                       <span className="italic">"{leave.adminRemarks}"</span>
+                      {leave.approvedByUser?.name && (
+                        <div className="mt-1 text-[10px] text-slate-400">
+                          By {leave.approvedByUser.name}
+                          {leave.approvedAt
+                            ? ` • ${new Date(leave.approvedAt).toLocaleDateString("en-IN")}`
+                            : ""}
+                        </div>
+                      )}
                     </div>
                   )}
 

@@ -73,5 +73,10 @@ export const claimsApi = {
    * Get claim details by ID
    */
   getClaimById: (id) => apiClient.get(`/claims/${id}`),
+
+  /**
+   * Get claim audit trail
+   */
+  getClaimAuditTrail: (id) => apiClient.get(`/claims/${id}/audit`),
 };
 

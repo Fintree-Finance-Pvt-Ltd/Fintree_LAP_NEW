@@ -4,8 +4,11 @@ import { AuditLog } from '../audit/entities/audit-log.entity';
 import { CustomerProfile } from '../customer-profiles/entities/customer-profile.entity';
 import { Document } from '../documents/entities/document.entity';
 import { DocumentsModule } from '../documents/documents.module';
+import { HierarchyModule } from '../hierarchy/hierarchy.module';
 import { PermissionsModule } from '../permissions/permissions.module';
+import { Product } from '../products/entities/product.entity';
 import { RolesModule } from '../roles/roles.module';
+import { User } from '../users/entities/user.entity';
 import { Visit } from '../visits/entities/visit.entity';
 import { WorkflowHistory } from '../workflow/entities/workflow-history.entity';
 import { WorkflowLog } from '../workflow/entities/workflow-log.entity';
@@ -19,6 +22,7 @@ import { LapPaymentsService } from './lap-payments.service';
   imports: [
     WorkflowModule,
     DocumentsModule,
+    HierarchyModule,
     RolesModule,
     PermissionsModule,
 
@@ -31,6 +35,8 @@ import { LapPaymentsService } from './lap-payments.service';
       WorkflowLog,
       AuditLog,
       CustomerProfile,
+      Product,
+      User,
     ]),
   ],
 

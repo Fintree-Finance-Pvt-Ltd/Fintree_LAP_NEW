@@ -8,6 +8,7 @@ import {
   Query,
 } from '@nestjs/common';
 
+import { RequirePunchIn } from '../../common/decorators/require-punch-in.decorator';
 import { GeoService } from './geo.service';
 
 @Controller('applications')
@@ -28,6 +29,7 @@ export class GeoController {
   }
 
   @Post(':applicationId/geo-location')
+  @RequirePunchIn()
   saveLiveLocation(
     @Param('applicationId', ParseIntPipe)
     applicationId: number,

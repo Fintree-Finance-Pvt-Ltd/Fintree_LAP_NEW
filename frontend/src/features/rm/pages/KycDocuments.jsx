@@ -186,7 +186,7 @@ const POST_BM_STAGES = [
 const APPLICATION_DOCUMENT_SECTIONS = [
   {
     id: "login-application",
-    title: "B. Login and Application Documents",
+    title: "A. Login and Application Documents",
     documents: [
       {
         srNo: 1,
@@ -194,7 +194,7 @@ const APPLICATION_DOCUMENT_SECTIONS = [
         name: "Loan application form duly filled and signed",
         applicableFor: "Applicant / Co-applicant / Guarantor",
         documentType: "OTHER",
-        defaultRemark: "Received",
+        defaultRemark: "Pending",
       },
       {
         srNo: 2,
@@ -202,29 +202,31 @@ const APPLICATION_DOCUMENT_SECTIONS = [
         name: "Applicant photograph",
         applicableFor: "Applicant / Co-applicant / Guarantor",
         documentType: "PHOTO",
-        defaultRemark: "Received",
+        required: true,
+        defaultRemark: "Required",
       },
       {
         srNo: 3,
         id: "partner-login-sheet",
         name: "Partner login sheet / SFTP upload confirmation",
-        applicableFor: "SFT Finance / Partner",
+        applicableFor: "Partner Dispatch",
         documentType: "OTHER",
-        defaultRemark: "NA",
+        defaultRemark: "Optional",
       },
       {
         srNo: 4,
         id: "customer-consent",
         name: "Customer consent for bureau, KYC verification and data sharing",
         applicableFor: "Applicant / Co-applicant / Guarantor",
-        documentType: "OTHER",
-        defaultRemark: "NA",
+        documentType: "CUSTOMER_CONSENT",
+        required: true,
+        defaultRemark: "Required",
       },
     ],
   },
   {
     id: "kyc-documents",
-    title: "C. KYC Documents",
+    title: "B. KYC Documents",
     documents: [
       {
         srNo: 5,
@@ -232,7 +234,8 @@ const APPLICATION_DOCUMENT_SECTIONS = [
         name: "PAN card",
         applicableFor: "Applicant / Co-applicant / Guarantor",
         documentType: "PAN",
-        defaultRemark: "Received",
+        required: true,
+        defaultRemark: "Required",
       },
       {
         srNo: 6,
@@ -240,7 +243,8 @@ const APPLICATION_DOCUMENT_SECTIONS = [
         name: "Aadhaar card",
         applicableFor: "Applicant / Co-applicant / Guarantor",
         documentType: "AADHAAR",
-        defaultRemark: "Received",
+        required: true,
+        defaultRemark: "Required",
       },
       {
         srNo: 7,
@@ -248,7 +252,7 @@ const APPLICATION_DOCUMENT_SECTIONS = [
         name: "Address proof - any one: Aadhaar, passport, voter ID, driving licence, utility bill, rent agreement or bank statement",
         applicableFor: "Applicant / Co-applicant / Guarantor",
         documentType: "OTHER",
-        defaultRemark: "Received",
+        defaultRemark: "Optional",
       },
       {
         srNo: 8,
@@ -256,13 +260,13 @@ const APPLICATION_DOCUMENT_SECTIONS = [
         name: "CKYC Form",
         applicableFor: "Applicant / Co-applicant / Guarantor",
         documentType: "OTHER",
-        defaultRemark: "Pending",
+        defaultRemark: "Optional",
       },
     ],
   },
   {
     id: "income-banking",
-    title: "D. Income and Banking Documents",
+    title: "C. Income and Banking Documents",
     documents: [
       {
         srNo: 9,
@@ -270,15 +274,17 @@ const APPLICATION_DOCUMENT_SECTIONS = [
         name: "Latest 6 months bank statement",
         applicableFor: "Applicant / Business / Salary Account",
         documentType: "BANK_STATEMENT",
-        defaultRemark: "Received",
+        required: true,
+        defaultRemark: "Required",
       },
       {
         srNo: 10,
         id: "itr-financials",
         name: "ITR with computation / financials, if applicable",
         applicableFor: "Applicant / Business Entity",
-        documentType: "INCOME_PROOF",
-        defaultRemark: "NA",
+        documentType: "ITR",
+        required: true,
+        defaultRemark: "Required",
       },
       {
         srNo: 11,
@@ -286,7 +292,8 @@ const APPLICATION_DOCUMENT_SECTIONS = [
         name: "Salary slips / Form 16, if salaried",
         applicableFor: "Salaried Applicant",
         documentType: "INCOME_PROOF",
-        defaultRemark: "NA",
+        required: true,
+        defaultRemark: "Required (or Business Proof)",
       },
       {
         srNo: 12,
@@ -294,7 +301,8 @@ const APPLICATION_DOCUMENT_SECTIONS = [
         name: "GST returns / business proof, if self-employed",
         applicableFor: "Self-employed Applicant / Entity",
         documentType: "INCOME_PROOF",
-        defaultRemark: "NA",
+        required: true,
+        defaultRemark: "Required (or Salary Slips)",
       },
     ],
   },
@@ -346,55 +354,32 @@ const APPLICATION_DOCUMENT_SECTIONS = [
   },
   {
     id: "property-documents",
-    title: "F. Property Documents",
+    title: "D. Property Documents",
     documents: [
       {
-        srNo: 18,
+        srNo: 13,
         id: "property-title-documents",
         name: "Property title documents / chain documents",
         applicableFor: "Property Owner",
         documentType: "PROPERTY_DOCUMENT",
-        defaultRemark: "Copy Received",
+        required: true,
+        defaultRemark: "Required",
       },
       {
-        srNo: 19,
+        srNo: 14,
         id: "property-tax-utility-bill",
         name: "Latest property tax receipt / electricity bill / maintenance bill",
         applicableFor: "Property Owner",
         documentType: "PROPERTY_DOCUMENT",
-        defaultRemark: "Received",
+        defaultRemark: "Optional",
       },
       {
-        srNo: 20,
+        srNo: 15,
         id: "approved-plan-oc-cc",
         name: "Approved plan / OC / CC / society NOC, wherever applicable",
         applicableFor: "Property Owner / Builder / Society",
         documentType: "PROPERTY_DOCUMENT",
-        defaultRemark: "NA",
-      },
-      {
-        srNo: 21,
-        id: "legal-search-report",
-        name: "Legal search report / title clearance report",
-        applicableFor: "Empanelled Advocate",
-        documentType: "PROPERTY_DOCUMENT",
-        defaultRemark: "Received",
-      },
-      {
-        srNo: 22,
-        id: "technical-valuation-report",
-        name: "Technical valuation report",
-        applicableFor: "Empanelled Valuer",
-        documentType: "PROPERTY_DOCUMENT",
-        defaultRemark: "Received",
-      },
-      {
-        srNo: 23,
-        id: "cersai-report",
-        name: "CERSAI search / report, if applicable",
-        applicableFor: "Credit / Legal",
-        documentType: "PROPERTY_DOCUMENT",
-        defaultRemark: "Received",
+        defaultRemark: "Optional",
       },
     ],
   },
@@ -631,8 +616,14 @@ const isApplicationVisibleForRole = (application, role) => {
 
   if (role === "BM") {
     return (
+      stage === "RM" ||
       stage === "BM" ||
       [
+        "DRAFT",
+        "LEAD_CREATED",
+        "IMD_COLLECTED",
+        "IN_PROGRESS",
+        "SUBMITTED",
         "SUBMITTED_TO_BM",
         "BM_PENDING",
         "BM_QUERY",
@@ -705,14 +696,26 @@ const getDocumentSource = (document) =>
 const isAllowedUploadFile = (file) => {
   if (!file) return false;
 
-  const allowedTypes = [
+  const allowedMimeTypes = [
     "application/pdf",
+    "application/x-pdf",
     "image/jpeg",
     "image/jpg",
+    "image/pjpeg",
     "image/png",
+    "image/x-png",
+    "image/webp",
   ];
 
-  return allowedTypes.includes(file.type);
+  const allowedExtensions = [".pdf", ".jpg", ".jpeg", ".png", ".webp"];
+  const fileType = String(file.type || "").toLowerCase().trim();
+  const fileName = String(file.name || "").toLowerCase().trim();
+
+  const matchesMime = allowedMimeTypes.includes(fileType);
+  const matchesExt = allowedExtensions.some((ext) => fileName.endsWith(ext));
+
+  // Accept when extension is valid (covers empty or application/octet-stream MIME from OS/camera)
+  return matchesMime || matchesExt;
 };
 
 const getRoleSpecificChecklist = (role) => {
@@ -762,6 +765,7 @@ export default function KycDocuments() {
     DOCUMENT_PAGE_CONFIG[activeRole] || DOCUMENT_PAGE_CONFIG.RM;
 
   const isRM = activeRole === "RM";
+  const isBMLeadStage = activeRole === "BM";
   const isCreditOrValuation = CREDIT_AND_VALUATION_ROLES.includes(activeRole);
 
   const [applicationId, setApplicationId] = useState(
@@ -1100,13 +1104,17 @@ const getUploadedChecklistDocument = (
 
       keys.forEach((key) => {
         if (key === "PHOTO") {
+          const isFieldVisitPhoto =
+            source === "FIELD_VISIT" || source === "VALUATION_FIELD_VISIT";
           const isApplicantPhoto =
-            source !== "FIELD_VISIT" &&
-            [
-              "CUSTOMER_PHOTO",
-              "APPLICANT_PHOTO",
-              "PHOTOGRAPH",
-            ].includes(documentName);
+            !isFieldVisitPhoto &&
+            (getDocumentType(doc) === "PHOTO" ||
+              [
+                "CUSTOMER_PHOTO",
+                "APPLICANT_PHOTO",
+                "APPLICANT_PHOTOGRAPH",
+                "PHOTOGRAPH",
+              ].includes(documentName));
 
           if (isApplicantPhoto) {
             types.add("PHOTO");
@@ -1286,7 +1294,9 @@ const getUploadedChecklistDocument = (
       }
 
       if (!isAllowedUploadFile(file)) {
-        throw new Error("Only PDF, JPG and PNG files are allowed.");
+        throw new Error(
+          "Only PDF, JPG, JPEG, PNG and WEBP files are allowed.",
+        );
       }
 
       const maximumFileSize = 15 * 1024 * 1024;
@@ -1372,7 +1382,7 @@ const getUploadedChecklistDocument = (
 
     onSuccess: async () => {
       setMessage(
-        "Documents uploaded workflow completed. Redirecting to charges and receipts...",
+        "Required documents verified. Redirecting to Submit / Review step...",
       );
 
       await Promise.all([
@@ -1387,9 +1397,10 @@ const getUploadedChecklistDocument = (
         }),
       ]);
 
-      navigate(`/charges-receipts/${selectedId}`, {
-        replace: true,
-      });
+      navigate(
+        isBMLeadStage ? `/applications/${selectedId}` : `/submit-bm/${selectedId}`,
+        { replace: true },
+      );
     },
 
     onError: (error) => {
@@ -1625,6 +1636,52 @@ const getUploadedChecklistDocument = (
           ))}
         </div>
 
+        {/* Exact 8 Required Documents Tracker */}
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wide text-slate-800">
+                8 Mandatory Documents for Submission ({verified}/{mandatoryDocumentTypes.length} Done)
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Note: Field visit photos do not count toward Applicant Photograph. Upload each required item in Sections A–D below.
+              </p>
+            </div>
+            <span
+              className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+                allRequiredDocumentsUploaded
+                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                  : "bg-amber-50 text-amber-700 border border-amber-200"
+              }`}
+            >
+              {allRequiredDocumentsUploaded ? "All 8 Required Docs Ready" : `${mandatoryDocumentTypes.length - verified} Pending`}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
+            {mandatoryDocumentTypes.map((type) => {
+              const done = uploadedTypes.has(type);
+              return (
+                <div
+                  key={type}
+                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-[11px] font-semibold ${
+                    done
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : "border-slate-200 bg-slate-50 text-slate-600"
+                  }`}
+                >
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      done ? "bg-emerald-500" : "bg-amber-400"
+                    }`}
+                  />
+                  <span className="truncate">{documentLabels[type] || type}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
         {/* <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm">
           <div className="flex flex-col gap-3 border-b border-slate-100 p-6 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -1811,7 +1868,12 @@ const getUploadedChecklistDocument = (
 
 
 <div className="space-y-4">
-  {APPLICATION_DOCUMENT_SECTIONS.map((section) => {
+  {(isRM || isBMLeadStage
+    ? APPLICATION_DOCUMENT_SECTIONS.filter((sec) =>
+        ["login-application", "kyc-documents", "income-banking", "property-documents"].includes(sec.id),
+      )
+    : APPLICATION_DOCUMENT_SECTIONS
+  ).map((section) => {
     const uploadedCount = section.documents.filter((item) =>
       Boolean(getUploadedChecklistDocument(item)),
     ).length;
@@ -1886,9 +1948,16 @@ const getUploadedChecklistDocument = (
                         {item.name}
                       </p>
 
-                      <span className="mt-1 inline-flex rounded-md bg-slate-100 px-2 py-0.5 text-[8px] font-black text-slate-500">
-                        {item.documentType}
-                      </span>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex rounded-md bg-slate-100 px-2 py-0.5 text-[8px] font-black text-slate-500">
+                          {item.documentType}
+                        </span>
+                        {item.required && (
+                          <span className="inline-flex rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[8px] font-black text-blue-700">
+                            REQUIRED
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2016,7 +2085,7 @@ const getUploadedChecklistDocument = (
 
                     <input
                       type="file"
-                      accept=".pdf,.jpg,.jpeg,.png"
+                      accept=".pdf,.jpg,.jpeg,.png,.webp"
                       className="hidden"
                       disabled={
                         !selectedId ||
@@ -2179,7 +2248,7 @@ const getUploadedChecklistDocument = (
           </div>
         </div>
 
-        {isRM && (
+        {(isRM || isBMLeadStage) && (
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-5">
             <div className="space-y-4 rounded-2xl border border-slate-100 bg-white p-6 shadow-sm xl:col-span-2">
               <h3 className="flex items-center gap-2 text-sm font-extrabold tracking-wide text-[#0f2942]">
@@ -2259,8 +2328,10 @@ const getUploadedChecklistDocument = (
                 {markDocumentsUploadedMutation.isPending
                   ? "Updating Workflow..."
                   : allRequiredDocumentsUploaded
-                    ? "Proceed to Charges & Receipts"
-                    : "Upload All Documents First"}
+                    ? isBMLeadStage
+                      ? "Mark Docs Complete & Submit to BM"
+                      : "Proceed to Submit to BM"
+                    : "Upload All 8 Required Documents First"}
               </button>
             </div>
           </div>
@@ -2357,7 +2428,7 @@ const getUploadedChecklistDocument = (
                   <input
                     type="file"
                     className="hidden"
-                    accept=".pdf,.jpg,.jpeg,.png"
+                    accept=".pdf,.jpg,.jpeg,.png,.webp"
                     disabled={upload.isPending}
                     onChange={(event) => {
                       const file = event.target.files?.[0] || null;

@@ -4,151 +4,109 @@ import {
   Delete,
   Get,
   Param,
+  ParseBoolPipe,
   ParseIntPipe,
   Patch,
   Post,
+  Query,
 } from "@nestjs/common";
-
+import { CurrentUser } from "../../common/decorators/current-user.decorator";
+import {
+  CreateUserDto,
+  ToggleUserStatusDto,
+  UpdateUserDto,
+} from "./dto/user.dto";
 import { UsersService } from "./users.service";
 
 @Controller("users")
 export class UsersController {
-  constructor(
-    private readonly usersService:
-      UsersService,
-  ) {}
+  constructor(private readonly usersService: UsersService) {}
 
-  /*
-   * GET /users
-   * Fetch all users for the Admin Users page.
-   */
   @Get()
-  async findAll() {
-    const users =
-      await this.usersService.findAll();
-
-    return {
-      success: true,
-      users,
-    };
+  async findAll(
+    @Query("includeInactive", new ParseBoolPipe({ optional: true }))
+    includeInactive = false,
+  ) {
+    const users = await this.usersService.findAll(includeInactive);
+    return { success: true, users };
   }
 
-  /*
-   * GET /users/access-list
-   * Existing API remains unchanged.
-   */
   @Get("access-list")
   async getAccessList() {
-    const users =
-      await this.usersService
-        .getAccessList();
-
-    return {
-      success: true,
-      users,
-    };
+    const users = await this.usersService.getAccessList();
+    return { success: true, users };
   }
 
-  /*
-   * GET /users/role-access
-   * Fetch users with role permissions.
-   */
   @Get("role-access")
-  async getUsersWithRolePermissions() {
+  async getUsersWithRolePermissions(
+    @Query("includeInactive", new ParseBoolPipe({ optional: true }))
+    includeInactive = false,
+  ) {
     const users =
-      await this.usersService
-        .getUsersWithRolePermissions();
-
-    return {
-      success: true,
-      users,
-    };
+      await this.usersService.getUsersWithRolePermissions(includeInactive);
+    return { success: true, users };
   }
 
-  /*
-   * POST /users
-   */
   @Post()
-  async createUser(
-    @Body()
-    body: {
-      name: string;
-      email: string;
-      password: string;
-      role: string;
-      location: string;
-      partnerId: number;
-    },
-  ) {
-    const user =
-      await this.usersService.createUser(
-        body,
-      );
-
+  async createUser(@Body() body: CreateUserDto) {
+    const user = await this.usersService.createUser(body);
     return {
       success: true,
-      message:
-        "User created successfully.",
+      message: "User created successfully.",
       user,
     };
   }
 
-  /*
-   * PATCH /users/:userId
-   * Update user details and assigned role.
-   */
   @Patch(":userId")
   async updateUser(
-    @Param(
-      "userId",
-      ParseIntPipe,
-    )
-    userId: number,
-
-    @Body()
-    body: {
-      name: string;
-      email: string;
-      roleId: number;
-      location: string;
-      password?: string;
-    },
+    @Param("userId", ParseIntPipe) userId: number,
+    @Body() body: UpdateUserDto,
+    @CurrentUser() actor?: { id?: number },
   ) {
-    const user =
-      await this.usersService.updateUser(
-        userId,
-        body,
-      );
-
+    const user = await this.usersService.updateUser(
+      userId,
+      body,
+      actor?.id ? Number(actor.id) : undefined,
+    );
     return {
       success: true,
-      message:
-        "User updated successfully.",
+      message: "User updated successfully.",
       user,
     };
   }
 
-  /*
-   * DELETE /users/:userId
-   * Permanently delete the user.
-   */
-  @Delete(":userId")
-  async deleteUser(
-    @Param(
-      "userId",
-      ParseIntPipe,
-    )
-    userId: number,
+  @Patch(":userId/status")
+  async toggleStatus(
+    @Param("userId", ParseIntPipe) userId: number,
+    @Body() body: ToggleUserStatusDto,
+    @CurrentUser() actor?: { id?: number },
   ) {
-    const user =
-      await this.usersService.deleteUser(
-        userId,
-      );
-
+    const user = await this.usersService.toggleUserStatus(
+      userId,
+      body.isActive,
+      actor?.id ? Number(actor.id) : undefined,
+    );
     return {
       success: true,
-      message:
-        "User permanently deleted successfully.",
+      message: body.isActive
+        ? "User reactivated successfully."
+        : "User deactivated successfully.",
+      user,
+    };
+  }
+
+  @Delete(":userId")
+  async deleteUser(
+    @Param("userId", ParseIntPipe) userId: number,
+    @CurrentUser() actor?: { id?: number },
+  ) {
+    const user = await this.usersService.deleteUser(
+      userId,
+      actor?.id ? Number(actor.id) : undefined,
+    );
+    return {
+      success: true,
+      message: "User deactivated successfully.",
       user,
     };
   }

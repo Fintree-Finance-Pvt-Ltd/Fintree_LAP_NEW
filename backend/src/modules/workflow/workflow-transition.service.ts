@@ -138,9 +138,24 @@ export class WorkflowTransitionService {
     const assignedToRole = rule.assignedToRole || params.assignedToRole;
     const now = new Date();
 
+    let resolvedAssignedToUserId = params.assignedToUserId;
+    if (resolvedAssignedToUserId === undefined && action === 'RM_SUBMIT_TO_BM') {
+      const ownerId = Number(application.createdBy || actorUserId || 0);
+      if (ownerId > 0) {
+        const ownerRows: Array<{ reporting_to: number | string | null }> = await manager.query(
+          `SELECT reporting_to FROM users WHERE id = ? LIMIT 1`,
+          [ownerId],
+        );
+        const reportingTo = ownerRows[0]?.reporting_to;
+        if (reportingTo !== null && reportingTo !== undefined) {
+          resolvedAssignedToUserId = Number(reportingTo);
+        }
+      }
+    }
+
     application.stage = rule.toStage as any;
     application.status = rule.toStatus as any;
-    if (params.assignedToUserId !== undefined) application.assignedTo = params.assignedToUserId;
+    if (resolvedAssignedToUserId !== undefined) application.assignedTo = resolvedAssignedToUserId;
     if (actorUserId) application.updatedBy = actorUserId;
     const savedApplication = await manager.save(application);
 
@@ -150,7 +165,7 @@ export class WorkflowTransitionService {
       currentStage: rule.toStage,
       currentStatus: rule.toStatus,
       currentAssignedRole: assignedToRole,
-      currentAssignedUserId: params.assignedToUserId,
+      currentAssignedUserId: resolvedAssignedToUserId,
       lastAction: action,
       lastDecision: rule.decision || params.decision,
       lastRemarks: params.remarks,
@@ -176,7 +191,7 @@ export class WorkflowTransitionService {
       actorEmail: params.actor?.email,
       actorRole,
       assignedToRole,
-      assignedToUserId: params.assignedToUserId,
+      assignedToUserId: resolvedAssignedToUserId,
       remarks: params.remarks,
       payload: this.safePayload(params.payload),
     }));

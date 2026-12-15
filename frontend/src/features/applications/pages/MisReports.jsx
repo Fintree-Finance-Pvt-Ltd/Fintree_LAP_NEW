@@ -1,904 +1,690 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+  Briefcase,
+  Building2,
+  Calendar,
+  Clock,
+  Download,
+  FileCheck2,
+  Filter,
+  Lock,
+  MapPin,
+  Network,
+  Receipt,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
+import { reportsApi } from "../../reports/reportsApi.js";
+import { formatCompactInr, formatDateInput, unwrapApiData } from "../../reports/reportUtils.jsx";
 import {
-  FaArrowRight,
-  FaBuilding,
-  FaChartBar,
-  FaCheckCircle,
-  FaDownload,
-  FaEye,
-  FaFilter,
-  FaMapMarkerAlt,
-  FaRedoAlt,
-  FaSearch,
-  FaTimes,
-} from "react-icons/fa";
+  BmPartnerTab,
+  LocksUnlocksTab,
+  RmCasesTab,
+  UserWorkTab,
+} from "../../reports/components/PrimaryReportTabs.jsx";
+import {
+  AgingSlaTab,
+  ClaimsLeavesTab,
+  FieldVisitsTab,
+  HubSpokeTab,
+  TeamAccessTab,
+} from "../../reports/components/ExtendedReportTabs.jsx";
 
-import { administrationApi } from "../../ADMIN/administrationApi.js";
-import { applicationsApi } from "../applicationsApi.js";
-
-const reportCatalogue = [
-  "Hub-wise Login Report",
-  "Spoke-wise Lead Report",
-  "RM-wise Sourcing Report",
-  "BM-wise Performance Report",
-  "Credit Pending Report",
-  "Document Pending Report",
-  "Geo Exception Report",
-  "Legal Pending Report",
-  "Valuation Pending Report",
-  "Sanction Report",
-  "Disbursement Report",
-  "Stage TAT Report",
-  "IMD Collection / Refund Report",
-  "Partner MIS",
-  "PAR / DPD / Roll Rate",
-  "CIC / CKYC / CERSAI Exceptions",
+const REPORT_TABS = [
+  { id: "rm_cases", label: "RM Cases & Logins", icon: Briefcase },
+  { id: "user_work", label: "User Work & Attendance", icon: Users },
+  { id: "locks_unlocks", label: "Account Locks & Unlocks", icon: Lock },
+  { id: "bm_partner", label: "BM & Partner Routing", icon: Building2 },
+  { id: "hub_spoke", label: "Hub & Spoke MIS", icon: Network },
+  { id: "field_visits", label: "Field Visits & Readiness", icon: MapPin },
+  { id: "aging_sla", label: "Aging, SLA & Bottlenecks", icon: Clock },
+  { id: "claims_leaves", label: "Claims & Leaves", icon: Receipt },
+  { id: "team_access", label: "Team Scorecard & Access", icon: ShieldCheck },
 ];
 
-
-const EMPTY_METRICS = {
-  leadsMtd: 0,
-  loginsMtd: 0,
-  sanctionsMtd: {
-    count: 0,
-    amount: 0,
-  },
-  disbursementsMtd: {
-    count: 0,
-    amount: 0,
-  },
-};
-
-function unwrapApiData(response) {
-  return response?.data?.data ?? response?.data ?? response;
-}
-
-function getApiArray(response) {
-  const data = unwrapApiData(response);
-  return Array.isArray(data) ? data : [];
-}
-
-function formatCompactInr(value) {
-  const amount = Number(value) || 0;
-
-  if (amount >= 10000000) {
-    return `₹${(amount / 10000000).toFixed(1).replace(/\.0$/, "")} Cr`;
-  }
-
-  if (amount >= 100000) {
-    return `₹${(amount / 100000).toFixed(1).replace(/\.0$/, "")} L`;
-  }
-
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(amount);
-}
-
-const statusClasses = {
-  New: "border-blue-200 bg-blue-50 text-blue-700",
-  "Submitted to BM":
-    "border-indigo-200 bg-indigo-50 text-indigo-700",
-  "Credit Underwriting":
-    "border-amber-200 bg-amber-50 text-amber-700",
-  "Legal & Valuation":
-    "border-amber-200 bg-amber-50 text-amber-700",
-  "Documentation Pending":
-    "border-orange-200 bg-orange-50 text-orange-700",
-  "Ready for Disbursement":
-    "border-emerald-200 bg-emerald-50 text-emerald-700",
-  Sanctioned:
-    "border-emerald-200 bg-emerald-50 text-emerald-700",
-  "Screening Pending":
-    "border-purple-200 bg-purple-50 text-purple-700",
-};
-
-function formatDateForInput(date) {
-  return date.toISOString().split("T")[0];
-}
-
-function convertRowsToCsv(rows) {
-  const headers = [
-    "Lead ID",
-    "Applicant",
-    "Profile",
-    "Mobile",
-    "PAN",
-    "Amount",
-    "Property",
-    "City",
-    "Stage",
-    "Status",
-    "Hub",
-    "Spoke",
-    "Source",
-  ];
-
-  const values = rows.map((item) => [
-    item.leadId,
-    item.applicant,
-    item.profile,
-    item.mobile,
-    item.pan,
-    item.amountDisplay,
-    item.property,
-    item.city,
-    item.stage,
-    item.status,
-    item.hub,
-    item.spoke,
-    item.source,
-  ]);
-
-  return [headers, ...values]
-    .map((row) =>
-      row
-        .map((value) => {
-          const safeValue = String(value ?? "").replaceAll('"', '""');
-          return `"${safeValue}"`;
-        })
-        .join(","),
-    )
-    .join("\n");
-}
-
 export default function MISReports() {
+  const navigate = useNavigate();
+
   const today = useMemo(() => new Date(), []);
-  const monthStart = useMemo(
-    () => new Date(today.getFullYear(), today.getMonth(), 1),
+  const defaultFrom = useMemo(
+    () => formatDateInput(new Date(today.getFullYear(), today.getMonth(), 1)),
     [today],
   );
+  const defaultTo = useMemo(() => formatDateInput(today), [today]);
 
-  const defaultFromDate = useMemo(
-    () => formatDateForInput(monthStart),
-    [monthStart],
-  );
-  const defaultToDate = useMemo(
-    () => formatDateForInput(today),
-    [today],
-  );
+  const [activeTab, setActiveTab] = useState("rm_cases");
+  const [page, setPage] = useState(1);
 
-  const [hubs, setHubs] = useState([]);
-  const [spokes, setSpokes] = useState([]);
-  const [cases, setCases] = useState([]);
-  const [stagePipeline, setStagePipeline] = useState([]);
-  const [metrics, setMetrics] = useState(EMPTY_METRICS);
-  const [pagination, setPagination] = useState({
-    page: 1,
-    limit: 100,
-    total: 0,
-    totalPages: 0,
-  });
-
+  const [datePreset, setDatePreset] = useState("mtd");
+  const [fromDate, setFromDate] = useState(defaultFrom);
+  const [toDate, setToDate] = useState(defaultTo);
   const [selectedHub, setSelectedHub] = useState("");
   const [selectedSpoke, setSelectedSpoke] = useState("");
-  const [fromDate, setFromDate] = useState(defaultFromDate);
-  const [toDate, setToDate] = useState(defaultToDate);
+  const [selectedUser, setSelectedUser] = useState("");
+  const [selectedProduct, setSelectedProduct] = useState("");
   const [searchText, setSearchText] = useState("");
-  const [selectedStage, setSelectedStage] = useState("All Stages");
-  const [activeReport, setActiveReport] = useState("");
+
+  const [caseStatusFilter, setCaseStatusFilter] = useState("ALL");
+  const [lockStatusFilter, setLockStatusFilter] = useState("ALL");
+
   const [appliedFilters, setAppliedFilters] = useState({
+    fromDate: defaultFrom,
+    toDate: defaultTo,
     hubId: "",
     spokeId: "",
-    fromDate: defaultFromDate,
-    toDate: defaultToDate,
+    userId: "",
+    productId: "",
+    search: "",
   });
 
-  const [mastersLoading, setMastersLoading] = useState(true);
-  const [reportLoading, setReportLoading] = useState(true);
+  const [summaryData, setSummaryData] = useState({
+    filterOptions: { hubs: [], spokes: [], users: [], products: [], partners: [] },
+    summary: {},
+  });
+  const [tabData, setTabData] = useState({});
+  const [summaryLoading, setSummaryLoading] = useState(true);
+  const [tabLoading, setTabLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
 
-  const availableSpokes = useMemo(() => {
-    if (!selectedHub) {
-      return spokes;
-    }
+  const tabReqSeq = useRef(0);
 
-    return spokes.filter(
-      (spoke) => String(spoke.hubId) === String(selectedHub),
+  const cleanParams = useCallback((obj) => {
+    return Object.fromEntries(
+      Object.entries(obj).filter(
+        ([, v]) => v !== "" && v !== undefined && v !== null,
+      ),
     );
-  }, [selectedHub, spokes]);
+  }, []);
 
-  const metricStyles = useMemo(
-    () => [
-      {
-        label: "LEADS MTD",
-        value: String(metrics.leadsMtd ?? 0),
-        border: "border-indigo-200",
-        valueColor: "text-indigo-600",
-        topBar: "bg-indigo-500",
-        circle: "bg-indigo-500/10",
-      },
-      {
-        label: "LOGINS MTD",
-        value: String(metrics.loginsMtd ?? 0),
-        border: "border-teal-200",
-        valueColor: "text-teal-600",
-        topBar: "bg-teal-500",
-        circle: "bg-teal-500/10",
-      },
-      {
-        label: "SANCTIONS MTD",
-        value: formatCompactInr(metrics.sanctionsMtd?.amount),
-        border: "border-pink-200",
-        valueColor: "text-pink-600",
-        topBar: "bg-pink-500",
-        circle: "bg-pink-500/10",
-      },
-      {
-        label: "DISBURSEMENT MTD",
-        value: formatCompactInr(metrics.disbursementsMtd?.amount),
-        border: "border-orange-200",
-        valueColor: "text-orange-500",
-        topBar: "bg-orange-500",
-        circle: "bg-orange-500/10",
-      },
-    ],
-    [metrics],
-  );
-
-  const loadMasters = useCallback(async () => {
-    try {
-      setMastersLoading(true);
-
-      const [hubResponse, spokeResponse] = await Promise.all([
-        administrationApi.getHubAdministration(),
-        administrationApi.getSpokeAdministration(),
-      ]);
-
-      const hubRows = getApiArray(hubResponse)
-        .map((hub) => ({
-          id: Number(hub?.id),
-          name: String(hub?.name || "").trim(),
-        }))
-        .filter((hub) => Number.isInteger(hub.id) && hub.id > 0 && hub.name);
-
-      const spokeRows = getApiArray(spokeResponse)
-        .map((spoke) => ({
-          id: Number(spoke?.id),
-          name: String(spoke?.name || "").trim(),
-          hubId: Number(spoke?.hubId),
-          hubName: String(spoke?.hubName || "").trim(),
-        }))
-        .filter(
-          (spoke) =>
-            Number.isInteger(spoke.id) &&
-            spoke.id > 0 &&
-            Number.isInteger(spoke.hubId) &&
-            spoke.hubId > 0 &&
-            spoke.name,
+  const fetchSummary = useCallback(
+    async (filters) => {
+      try {
+        setSummaryLoading(true);
+        setError("");
+        const res = await reportsApi.getSummary(cleanParams(filters));
+        setSummaryData(unwrapApiData(res));
+      } catch (err) {
+        console.error("Failed to fetch report summary:", err);
+        setError(
+          err?.response?.data?.message ||
+            err?.message ||
+            "Unable to load MIS summary.",
         );
+      } finally {
+        setSummaryLoading(false);
+      }
+    },
+    [cleanParams],
+  );
 
-      setHubs(hubRows);
-      setSpokes(spokeRows);
-    } catch (requestError) {
-      console.error("Unable to load Hub and Spoke filters:", requestError);
-      setHubs([]);
-      setSpokes([]);
-      setError(
-        requestError?.message ||
-          "Unable to load Hub and Spoke filter data.",
-      );
-    } finally {
-      setMastersLoading(false);
-    }
-  }, []);
-
-  const loadMisReport = useCallback(async (params) => {
-    try {
-      setReportLoading(true);
-      setError("");
-
-      const response = await applicationsApi.misReport(params);
-      const report = unwrapApiData(response) || {};
-
-      setMetrics({
-        ...EMPTY_METRICS,
-        ...(report.metrics || {}),
-        sanctionsMtd: {
-          ...EMPTY_METRICS.sanctionsMtd,
-          ...(report.metrics?.sanctionsMtd || {}),
-        },
-        disbursementsMtd: {
-          ...EMPTY_METRICS.disbursementsMtd,
-          ...(report.metrics?.disbursementsMtd || {}),
-        },
-      });
-
-      setStagePipeline(
-        Array.isArray(report.stagePipeline) ? report.stagePipeline : [],
-      );
-
-      setCases(
-        Array.isArray(report.cases)
-          ? report.cases.map((item) => ({
-              ...item,
-              amount: Number(item?.amount) || 0,
-              amountDisplay:
-                item?.amountDisplay ||
-                formatCompactInr(Number(item?.amount) || 0),
-            }))
-          : [],
-      );
-
-      setPagination({
-        page: Number(report.pagination?.page) || 1,
-        limit: Number(report.pagination?.limit) || 100,
-        total: Number(report.pagination?.total) || 0,
-        totalPages: Number(report.pagination?.totalPages) || 0,
-      });
-    } catch (requestError) {
-      console.error("Unable to load MIS report:", requestError);
-      setCases([]);
-      setStagePipeline([]);
-      setMetrics(EMPTY_METRICS);
-      setPagination({
-        page: 1,
-        limit: 100,
-        total: 0,
-        totalPages: 0,
-      });
-      setError(requestError?.message || "Unable to load MIS report.");
-    } finally {
-      setReportLoading(false);
-    }
-  }, []);
-
-  const requestParams = useMemo(
-    () => ({
-      page: 1,
-      limit: 100,
-      fromDate: appliedFilters.fromDate || undefined,
-      toDate: appliedFilters.toDate || undefined,
-      hubId: appliedFilters.hubId || undefined,
-      spokeId: appliedFilters.spokeId || undefined,
-      stage:
-        selectedStage === "All Stages" ? undefined : selectedStage,
-      search: searchText.trim() || undefined,
-    }),
-    [appliedFilters, searchText, selectedStage],
+  const fetchActiveTab = useCallback(
+    async (tabId, filters, currentPage, statusFilter, lockStatus) => {
+      const reqId = ++tabReqSeq.current;
+      try {
+        setTabLoading(true);
+        setError("");
+        const res = await reportsApi.getTabReport(
+          tabId,
+          cleanParams({
+            ...filters,
+            page: currentPage,
+            limit: 25,
+            statusFilter: tabId === "rm_cases" ? statusFilter : undefined,
+            lockStatus: tabId === "locks_unlocks" ? lockStatus : undefined,
+          }),
+        );
+        if (reqId === tabReqSeq.current) {
+          setTabData(unwrapApiData(res));
+        }
+      } catch (err) {
+        if (reqId === tabReqSeq.current) {
+          console.error(`Failed to load tab ${tabId}:`, err);
+          setError(
+            err?.response?.data?.message ||
+              err?.message ||
+              "Unable to load report data.",
+          );
+        }
+      } finally {
+        if (reqId === tabReqSeq.current) {
+          setTabLoading(false);
+        }
+      }
+    },
+    [cleanParams],
   );
 
   useEffect(() => {
-    loadMasters();
-  }, [loadMasters]);
+    fetchSummary(appliedFilters);
+  }, [appliedFilters, fetchSummary]);
 
   useEffect(() => {
-    const timer = window.setTimeout(
-      () => loadMisReport(requestParams),
-      searchText.trim() ? 350 : 0,
+    fetchActiveTab(
+      activeTab,
+      appliedFilters,
+      page,
+      caseStatusFilter,
+      lockStatusFilter,
     );
+  }, [
+    activeTab,
+    appliedFilters,
+    page,
+    caseStatusFilter,
+    lockStatusFilter,
+    fetchActiveTab,
+  ]);
 
-    return () => window.clearTimeout(timer);
-  }, [loadMisReport, requestParams, searchText]);
+  const filterOptions = summaryData.filterOptions || {};
+  const availableSpokes = useMemo(() => {
+    const allSpokes = filterOptions.spokes || [];
+    if (!selectedHub) return allSpokes;
+    return allSpokes.filter((s) => String(s.hubId) === String(selectedHub));
+  }, [filterOptions.spokes, selectedHub]);
 
-  const resetFilters = () => {
-    setSelectedHub("");
-    setSelectedSpoke("");
-    setFromDate(defaultFromDate);
-    setToDate(defaultToDate);
-    setSearchText("");
-    setSelectedStage("All Stages");
-    setActiveReport("");
-    setAppliedFilters({
-      hubId: "",
-      spokeId: "",
-      fromDate: defaultFromDate,
-      toDate: defaultToDate,
-    });
+  const handleDatePreset = (preset) => {
+    setDatePreset(preset);
+    const now = new Date();
+    let nextFrom = "";
+    let nextTo = formatDateInput(now);
+
+    if (preset === "today") {
+      nextFrom = formatDateInput(now);
+    } else if (preset === "7d") {
+      const start = new Date(now);
+      start.setDate(start.getDate() - 6);
+      nextFrom = formatDateInput(start);
+    } else if (preset === "mtd") {
+      nextFrom = formatDateInput(new Date(now.getFullYear(), now.getMonth(), 1));
+    } else if (preset === "all") {
+      nextFrom = "";
+      nextTo = "";
+    }
+
+    setFromDate(nextFrom);
+    setToDate(nextTo);
+    setPage(1);
+    setAppliedFilters((prev) => ({
+      ...prev,
+      fromDate: nextFrom,
+      toDate: nextTo,
+    }));
   };
 
-  const applyFilters = () => {
+  const handleApplyFilters = (e) => {
+    if (e) e.preventDefault();
+    setPage(1);
     setAppliedFilters({
-      hubId: selectedHub,
-      spokeId: selectedSpoke,
       fromDate,
       toDate,
+      hubId: selectedHub,
+      spokeId: selectedSpoke,
+      userId: selectedUser,
+      productId: selectedProduct,
+      search: searchText.trim(),
     });
   };
 
-  const handleStageChange = (stage) => {
-    setSelectedStage(stage);
-  };
-
-  const filteredCases = cases;
-
-  const exportCsv = () => {
-    const csvContent = convertRowsToCsv(filteredCases);
-    const blob = new Blob([csvContent], {
-      type: "text/csv;charset=utf-8;",
+  const handleReset = () => {
+    setDatePreset("mtd");
+    setFromDate(defaultFrom);
+    setToDate(defaultTo);
+    setSelectedHub("");
+    setSelectedSpoke("");
+    setSelectedUser("");
+    setSelectedProduct("");
+    setSearchText("");
+    setCaseStatusFilter("ALL");
+    setLockStatusFilter("ALL");
+    setPage(1);
+    setAppliedFilters({
+      fromDate: defaultFrom,
+      toDate: defaultTo,
+      hubId: "",
+      spokeId: "",
+      userId: "",
+      productId: "",
+      search: "",
     });
-
-    const objectUrl = URL.createObjectURL(blob);
-    const downloadLink = document.createElement("a");
-
-    downloadLink.href = objectUrl;
-    downloadLink.download = `lap-mis-${appliedFilters.fromDate}-to-${appliedFilters.toDate}.csv`;
-
-    document.body.appendChild(downloadLink);
-    downloadLink.click();
-    downloadLink.remove();
-
-    URL.revokeObjectURL(objectUrl);
   };
+
+  const handleTabSwitch = (nextTab) => {
+    if (nextTab === activeTab) return;
+    setTabData({});
+    setPage(1);
+    setActiveTab(nextTab);
+  };
+
+  const handleRefresh = () => {
+    fetchSummary(appliedFilters);
+    fetchActiveTab(
+      activeTab,
+      appliedFilters,
+      page,
+      caseStatusFilter,
+      lockStatusFilter,
+    );
+  };
+
+  const handleExportCsv = async () => {
+    try {
+      setExporting(true);
+      const res = await reportsApi.exportCsv(
+        activeTab,
+        cleanParams({
+          ...appliedFilters,
+          statusFilter: activeTab === "rm_cases" ? caseStatusFilter : undefined,
+          lockStatus: activeTab === "locks_unlocks" ? lockStatusFilter : undefined,
+        }),
+      );
+      const blob = new Blob([res.data], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `fintree-${activeTab}-${appliedFilters.fromDate || "all"}-to-${appliedFilters.toDate || "today"}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error("CSV export failed:", err);
+      setError("Failed to download CSV export.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const summary = summaryData.summary || {};
 
   return (
-    <div className="min-h-screen bg-[#f4f7fb] p-4 sm:p-6 lg:p-8">
-      <div className="mx-auto max-w-[1700px] space-y-6">
-        {/* Hero */}
-        <section className="relative isolate overflow-hidden rounded-[30px] bg-gradient-to-r from-[#3d6dde] via-[#4c4dc4] to-[#25b4b9] px-6 py-8 text-white shadow-[0_24px_65px_rgba(67,79,190,0.22)] sm:px-8 sm:py-10 lg:flex lg:min-h-[195px] lg:items-center lg:justify-between lg:gap-10">
-          <div className="absolute -left-24 -top-24 -z-10 h-72 w-72 rounded-full bg-cyan-400/35" />
-          <div className="absolute left-[23%] top-0 -z-10 h-full w-64 skew-x-[-14deg] bg-indigo-400/35" />
-          <div className="absolute -bottom-44 -right-16 -z-10 h-[390px] w-[390px] rounded-full border-[70px] border-white/5" />
-
-          <div className="relative max-w-4xl">
-            <span className="inline-flex h-14 w-14 items-center justify-center rounded-2xl border border-white/25 bg-white/10 text-2xl backdrop-blur">
-              ✦
-            </span>
-
-            <h1 className="mt-4 text-3xl font-black leading-tight tracking-tight sm:text-4xl lg:text-[42px]">
-              MIS, Analytics & Regulatory Reports
+    <div className="min-h-screen bg-[#f8fafc] px-3 py-4 text-slate-900 sm:px-6 sm:py-6">
+      <div className="mx-auto max-w-[1600px] space-y-5">
+        {/* Clean Header */}
+        <header className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between sm:p-6">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-blue-600">
+              <FileCheck2 className="h-4 w-4" />
+              Management MIS Center
+            </div>
+            <h1 className="mt-1 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+              MIS & Operational Reports
             </h1>
-
-            <p className="mt-3 text-sm font-medium text-blue-50/90 sm:text-base">
-              Hub, spoke, RM, product, stage, portfolio and compliance
-              reporting.
+            <p className="mt-1 text-sm text-slate-500">
+              Lazy-loaded, SQL-aggregated management reports across RM logins, attendance, locks, visits, SLA aging, claims, and team hierarchy.
             </p>
           </div>
 
-          <div className="mt-7 flex flex-wrap gap-3 lg:mt-0 lg:shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={resetFilters}
-              className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/10 px-5 text-sm font-black text-white backdrop-blur transition hover:bg-white/20 lg:flex-none"
+              onClick={handleRefresh}
+              disabled={summaryLoading || tabLoading}
+              className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
             >
-              <FaRedoAlt size={13} />
-              Reset Filters
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${summaryLoading || tabLoading ? "animate-spin" : ""}`}
+              />
+              Refresh
             </button>
-
             <button
               type="button"
-              onClick={exportCsv}
-              disabled={filteredCases.length === 0}
-              className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-white/15 px-5 text-sm font-black text-white shadow-lg backdrop-blur transition hover:-translate-y-0.5 hover:bg-white/25 disabled:cursor-not-allowed disabled:opacity-50 lg:flex-none"
+              onClick={handleReset}
+              className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
             >
-              <FaDownload size={14} />
-              Export CSV
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={exporting}
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {exporting ? "Exporting..." : "Download Full CSV"}
             </button>
           </div>
-        </section>
+        </header>
 
-        {/* Filters */}
-        <section className="rounded-[28px] border border-indigo-200 bg-white p-5 shadow-sm sm:p-7">
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[minmax(160px,0.75fr)_minmax(200px,1fr)_minmax(190px,1fr)_minmax(190px,1fr)_auto]">
-            <label className="relative flex h-14 items-center rounded-2xl border border-slate-200 bg-slate-50 px-4">
-              <FaBuilding className="mr-3 shrink-0 text-slate-400" size={14} />
-
-              <select
-                value={selectedHub}
-                onChange={(event) => {
-                  setSelectedHub(event.target.value);
-                  setSelectedSpoke("");
-                }}
-                className="min-w-0 flex-1 cursor-pointer appearance-none bg-transparent pr-7 text-sm font-semibold text-[#334a70] outline-none"
-              >
-                <option value="">
-                  {mastersLoading ? "Loading hubs..." : "All Hubs"}
-                </option>
-
-                {hubs.map((hub) => (
-                  <option key={hub.id} value={String(hub.id)}>
-                    {hub.name}
-                  </option>
-                ))}
-              </select>
-
-              <span className="pointer-events-none absolute right-4 text-slate-500">
-                ⌄
+        {/* Filter Bar */}
+        <form
+          onSubmit={handleApplyFilters}
+          className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
+                <Calendar className="h-3.5 w-3.5" />
+                Range:
               </span>
-            </label>
+              {[
+                { id: "today", label: "Today" },
+                { id: "7d", label: "Last 7 days" },
+                { id: "mtd", label: "Month to date" },
+                { id: "all", label: "All time" },
+              ].map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => handleDatePreset(preset.id)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                    datePreset === preset.id
+                      ? "bg-blue-600 text-white"
+                      : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
 
-            <label className="relative flex h-14 items-center rounded-2xl border border-slate-200 bg-slate-50 px-4">
-              <FaMapMarkerAlt
-                className="mr-3 shrink-0 text-slate-400"
-                size={14}
-              />
-
-              <select
-                value={selectedSpoke}
-                onChange={(event) => setSelectedSpoke(event.target.value)}
-                className="min-w-0 flex-1 cursor-pointer appearance-none bg-transparent pr-7 text-sm font-semibold text-[#334a70] outline-none"
-              >
-                <option value="">
-                  {mastersLoading ? "Loading spokes..." : "All Spokes"}
-                </option>
-
-                {availableSpokes.map((spoke) => (
-                  <option key={spoke.id} value={String(spoke.id)}>
-                    {spoke.name}
-                  </option>
-                ))}
-              </select>
-
-              <span className="pointer-events-none absolute right-4 text-slate-500">
-                ⌄
-              </span>
-            </label>
-
-            <label className="relative flex h-14 items-center rounded-2xl border border-slate-200 bg-slate-50 px-4">
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 type="date"
                 value={fromDate}
-                onChange={(event) => setFromDate(event.target.value)}
-                aria-label="MIS start date"
-                className="w-full bg-transparent text-sm font-semibold text-[#334a70] outline-none"
+                onChange={(e) => {
+                  setDatePreset("custom");
+                  setFromDate(e.target.value);
+                }}
+                aria-label="From date"
+                className="h-9 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 outline-none focus:border-blue-500"
               />
-            </label>
-
-            <label className="relative flex h-14 items-center rounded-2xl border border-slate-200 bg-slate-50 px-4">
+              <span className="text-xs text-slate-400">to</span>
               <input
                 type="date"
                 value={toDate}
-                min={fromDate}
-                onChange={(event) => setToDate(event.target.value)}
-                aria-label="MIS end date"
-                className="w-full bg-transparent text-sm font-semibold text-[#334a70] outline-none"
+                min={fromDate || undefined}
+                onChange={(e) => {
+                  setDatePreset("custom");
+                  setToDate(e.target.value);
+                }}
+                aria-label="To date"
+                className="h-9 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 outline-none focus:border-blue-500"
               />
-            </label>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
+            <select
+              value={selectedHub}
+              onChange={(e) => {
+                setSelectedHub(e.target.value);
+                setSelectedSpoke("");
+              }}
+              aria-label="Filter by Hub"
+              className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 outline-none focus:border-blue-500"
+            >
+              <option value="">All Hubs</option>
+              {(filterOptions.hubs || []).map((hub) => (
+                <option key={hub.id} value={String(hub.id)}>
+                  {hub.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={selectedSpoke}
+              onChange={(e) => setSelectedSpoke(e.target.value)}
+              aria-label="Filter by Spoke"
+              className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 outline-none focus:border-blue-500"
+            >
+              <option value="">All Spokes</option>
+              {availableSpokes.map((spoke) => (
+                <option key={spoke.id} value={String(spoke.id)}>
+                  {spoke.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={selectedUser}
+              onChange={(e) => setSelectedUser(e.target.value)}
+              aria-label="Filter by RM or User"
+              className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 outline-none focus:border-blue-500"
+            >
+              <option value="">All Users / RMs</option>
+              {(filterOptions.users || []).map((u) => (
+                <option key={u.id} value={String(u.id)}>
+                  {u.name} {u.roles?.length ? `(${u.roles[0]})` : ""}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={selectedProduct}
+              onChange={(e) => setSelectedProduct(e.target.value)}
+              aria-label="Filter by Product"
+              className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 outline-none focus:border-blue-500"
+            >
+              <option value="">All Products</option>
+              {(filterOptions.products || []).map((p) => (
+                <option key={p.id} value={String(p.id)}>
+                  {p.name} ({p.code})
+                </option>
+              ))}
+            </select>
+
+            <div className="relative flex items-center">
+              <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="search"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                placeholder="Search lead, applicant, user..."
+                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs font-medium text-slate-700 outline-none focus:border-blue-500"
+              />
+            </div>
 
             <button
-              type="button"
-              onClick={applyFilters}
-              className="inline-flex h-14 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-cyan-500 px-7 text-sm font-black text-white shadow-lg shadow-indigo-100 transition hover:-translate-y-0.5 hover:shadow-xl"
+              type="submit"
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white transition hover:bg-slate-800"
             >
-              <FaFilter size={13} />
-              Apply
+              <Filter className="h-3.5 w-3.5" />
+              Apply Filters
             </button>
           </div>
-        </section>
+        </form>
 
-        {(error || reportLoading) && (
-          <section
-            className={`rounded-2xl border px-5 py-4 text-sm font-semibold ${
-              error
-                ? "border-red-200 bg-red-50 text-red-700"
-                : "border-indigo-200 bg-indigo-50 text-indigo-700"
-            }`}
-          >
-            {error || "Loading MIS report data..."}
-          </section>
+        {error && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700">
+            {error}
+          </div>
         )}
 
-        {/* Metrics */}
-        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {metricStyles.map((metric) => (
-            <article
-              key={metric.label}
-              className={`relative min-h-[185px] overflow-hidden rounded-[28px] border bg-white p-7 shadow-sm transition hover:-translate-y-1 hover:shadow-lg ${metric.border}`}
-            >
-              <span
-                className={`absolute left-0 top-0 h-1.5 w-28 rounded-br-full ${metric.topBar}`}
-              />
+        {/* Executive KPI Summary Strip */}
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Cases / Logins
+            </p>
+            <p className="mt-2 text-2xl font-bold tabular-nums text-slate-900">
+              {summary.totalCases ?? 0}
+            </p>
+            <p className="mt-1 text-xs text-slate-500 tabular-nums">
+              {summary.loginsCases ?? 0} non-draft logins
+            </p>
+          </div>
 
-              <span
-                className={`absolute -right-10 -top-12 h-36 w-36 rounded-full ${metric.circle}`}
-              />
+          <div className="rounded-2xl border border-slate-200 bg-white p-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Pending BM Review
+            </p>
+            <p className="mt-2 text-2xl font-bold tabular-nums text-blue-600">
+              {summary.submittedToBmCases ?? 0}
+            </p>
+            <p className="mt-1 text-xs text-amber-600 tabular-nums">
+              {summary.bmQueryCases ?? 0} in BM query
+            </p>
+          </div>
 
-              <span
-                className={`absolute -right-4 -top-5 h-24 w-24 rounded-full ${metric.circle}`}
-              />
+          <div className="rounded-2xl border border-slate-200 bg-white p-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Sent to Partner
+            </p>
+            <p className="mt-2 text-2xl font-bold tabular-nums text-emerald-600">
+              {summary.sentToPartnerCases ?? 0}
+            </p>
+            <p className="mt-1 text-xs text-slate-500 tabular-nums">
+              {formatCompactInr(summary.sentToPartnerAmount)} · {summary.conversionRatePct ?? 0}% conv
+            </p>
+          </div>
 
-              <p className="relative text-[11px] font-black uppercase tracking-[0.12em] text-slate-500">
-                {metric.label}
-              </p>
+          <div className="rounded-2xl border border-slate-200 bg-white p-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Stale Leads (&gt;48h)
+            </p>
+            <p className="mt-2 text-2xl font-bold tabular-nums text-amber-600">
+              {summary.staleCases ?? 0}
+            </p>
+            <p className="mt-1 text-xs text-rose-600 tabular-nums">
+              {summary.rejectedCases ?? 0} BM rejected
+            </p>
+          </div>
 
-              <strong
-                className={`relative mt-7 block text-4xl font-black tracking-tight ${metric.valueColor}`}
-              >
-                {metric.value}
-              </strong>
-            </article>
-          ))}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Portal Attendance
+            </p>
+            <p className="mt-2 text-2xl font-bold tabular-nums text-slate-900">
+              {summary.activeOnlineToday ?? 0}
+              <span className="ml-1 text-xs font-medium text-emerald-600">live today</span>
+            </p>
+            <p className="mt-1 text-xs text-slate-500 tabular-nums">
+              {summary.totalSessions ?? 0} sessions · {summary.autoEndedSessions ?? 0} auto-ended
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Locks & Claims
+            </p>
+            <p className="mt-2 text-2xl font-bold tabular-nums text-rose-600">
+              {summary.currentlyLockedUsers ?? 0}
+              <span className="ml-1 text-xs font-medium text-slate-500">locked</span>
+            </p>
+            <p className="mt-1 text-xs text-amber-600 tabular-nums">
+              {summary.pendingUnlockRequests ?? 0} unlocks · {summary.pendingClaimsCount ?? 0} claims
+            </p>
+          </div>
         </section>
 
-        {/* Pipeline and Catalogue */}
-        <section className="grid gap-5 xl:grid-cols-2">
-          <article className="rounded-[28px] border border-indigo-200 bg-white p-6 shadow-sm sm:p-8">
-            <div>
-              <h2 className="text-xl font-black tracking-tight text-[#223d69]">
-                Stage-wise pipeline
-              </h2>
-
-              <div className="mt-3 h-1 w-14 rounded-full bg-gradient-to-r from-indigo-600 to-cyan-500" />
-            </div>
-
-            <div className="mt-6">
-              {stagePipeline.map((item) => (
-                <button
-                  type="button"
-                  key={item.stage}
-                  onClick={() => handleStageChange(item.stage)}
-                  className={`flex min-h-14 w-full items-center justify-between gap-5 border-b border-slate-100 px-3 text-left transition last:border-b-0 ${
-                    selectedStage === item.stage
-                      ? "rounded-xl bg-indigo-50 text-indigo-700"
-                      : "text-slate-500 hover:bg-slate-50"
-                  }`}
-                >
-                  <span className="text-sm font-medium">{item.stage}</span>
-
-                  <strong className="text-sm font-black text-[#203b67]">
-                    {item.count}
-                  </strong>
-                </button>
-              ))}
-            </div>
-
-            {selectedStage !== "All Stages" && (
+        {/* 9 Management Report Tabs */}
+        <nav
+          aria-label="Management report categories"
+          className="flex gap-2 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-xs"
+        >
+          {REPORT_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
               <button
+                key={tab.id}
                 type="button"
-                onClick={() => handleStageChange("All Stages")}
-                className="mt-5 inline-flex h-10 items-center gap-2 rounded-xl bg-slate-100 px-4 text-xs font-black text-slate-600 transition hover:bg-slate-200"
+                onClick={() => handleTabSwitch(tab.id)}
+                className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold transition ${
+                  isActive
+                    ? "bg-blue-600 text-white shadow-xs"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                }`}
               >
-                <FaTimes size={11} />
-                Clear stage filter
+                <Icon className="h-3.5 w-3.5" />
+                {tab.label}
               </button>
-            )}
-          </article>
+            );
+          })}
+        </nav>
 
-          <article className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-            <div>
-              <h2 className="text-xl font-black tracking-tight text-[#223d69]">
-                Required report catalogue
-              </h2>
-
-              <div className="mt-3 h-1 w-14 rounded-full bg-gradient-to-r from-indigo-600 to-cyan-500" />
-            </div>
-
-            <div className="mt-6 flex flex-wrap gap-2.5">
-              {reportCatalogue.map((report) => (
-                <button
-                  type="button"
-                  key={report}
-                  onClick={() => setActiveReport(report)}
-                  className={`rounded-full border px-3.5 py-2 text-xs font-medium transition ${
-                    activeReport === report
-                      ? "border-indigo-600 bg-indigo-600 text-white shadow-md shadow-indigo-100"
-                      : "border-indigo-200 bg-indigo-50/70 text-indigo-600 hover:border-indigo-300 hover:bg-indigo-100"
-                  }`}
-                >
-                  {report}
-                </button>
-              ))}
-            </div>
-
-            {activeReport && (
-              <div className="mt-6 flex items-center justify-between gap-4 rounded-2xl border border-indigo-100 bg-indigo-50 p-4">
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-indigo-100 text-indigo-600">
-                    <FaChartBar size={16} />
-                  </span>
-
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                      Selected report
-                    </p>
-
-                    <strong className="mt-1 block truncate text-xs font-extrabold text-indigo-700">
-                      {activeReport}
-                    </strong>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={exportCsv}
-                  className="inline-flex h-9 shrink-0 items-center gap-2 rounded-xl bg-white px-3 text-[10px] font-black text-indigo-700 shadow-sm ring-1 ring-indigo-100"
-                >
-                  Generate
-                  <FaArrowRight size={10} />
-                </button>
-              </div>
-            )}
-          </article>
-        </section>
-
-        {/* Case-level MIS */}
-        <section className="overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-col gap-5 px-5 pb-5 pt-6 sm:px-7 lg:flex-row lg:items-end lg:justify-between">
-            <div>
-              <h2 className="text-xl font-black tracking-tight text-[#223d69] sm:text-2xl">
-                Case-level MIS
-              </h2>
-
-              <div className="mt-3 h-1 w-14 rounded-full bg-gradient-to-r from-indigo-600 to-cyan-500" />
-            </div>
-
-            <div className="flex w-full flex-col gap-3 sm:flex-row lg:w-auto">
-              <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 text-slate-400 lg:w-80">
-                <FaSearch size={13} />
-
-                <input
-                  type="search"
-                  value={searchText}
-                  onChange={(event) => setSearchText(event.target.value)}
-                  placeholder="Search lead, applicant, PAN or stage"
-                  className="min-w-0 flex-1 bg-transparent text-xs font-medium text-slate-700 outline-none placeholder:text-slate-400"
-                />
-              </label>
-
-              <label className="relative flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 text-slate-500 sm:w-52">
-                <FaFilter size={12} />
-
-                <select
-                  value={selectedStage}
-                  onChange={(event) => handleStageChange(event.target.value)}
-                  className="min-w-0 flex-1 cursor-pointer appearance-none bg-transparent pr-5 text-xs font-bold text-slate-700 outline-none"
-                >
-                  <option value="All Stages">All Stages</option>
-
-                  {stagePipeline.map((item) => (
-                    <option key={item.stage} value={item.stage}>
-                      {item.stage}
-                    </option>
-                  ))}
-                </select>
-
-                <span className="pointer-events-none absolute right-3">⌄</span>
-              </label>
-            </div>
+        {tabLoading && (
+          <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-2.5 text-xs font-medium text-blue-700">
+            Loading report data...
           </div>
+        )}
 
-          <div className="overflow-x-auto border-t border-slate-100 px-4 pb-5 sm:px-7">
-            <table className="mt-5 w-full min-w-[1200px] overflow-hidden rounded-2xl border border-slate-200 text-left">
-              <thead>
-                <tr className="bg-indigo-50">
-                  {[
-                    "Lead ID",
-                    "Applicant",
-                    "Mobile / PAN",
-                    "Amount",
-                    "Property",
-                    "Stage",
-                    "Status",
-                    "Action",
-                  ].map((heading) => (
-                    <th
-                      key={heading}
-                      className="border-b border-indigo-200 px-5 py-4 text-[10px] font-black uppercase tracking-[0.1em] text-indigo-800"
-                    >
-                      {heading}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
+        {/* Active Tab Content */}
+        {activeTab === "rm_cases" && (
+          <RmCasesTab
+            data={tabData}
+            caseStatusFilter={caseStatusFilter}
+            onCaseStatusChange={(next) => {
+              setPage(1);
+              setCaseStatusFilter(next);
+            }}
+            onPageChange={setPage}
+            loading={tabLoading}
+            navigate={navigate}
+          />
+        )}
 
-              <tbody>
-                {filteredCases.map((item, index) => (
-                  <tr
-                    key={item.leadId}
-                    className={`border-b border-slate-100 transition last:border-b-0 hover:bg-indigo-50/40 ${
-                      index % 2 === 1 ? "bg-slate-50/70" : "bg-white"
-                    }`}
-                  >
-                    <td className="px-5 py-5 align-top">
-                      <strong className="block max-w-32 text-xs font-black leading-5 text-[#30476d]">
-                        {item.leadId}
-                      </strong>
+        {activeTab === "user_work" && (
+          <UserWorkTab
+            data={tabData}
+            onPageChange={setPage}
+            loading={tabLoading}
+          />
+        )}
 
-                      <span className="mt-1 block max-w-36 text-[10px] leading-5 text-slate-500">
-                        {item.source}
-                      </span>
-                    </td>
+        {activeTab === "locks_unlocks" && (
+          <LocksUnlocksTab
+            data={tabData}
+            lockStatusFilter={lockStatusFilter}
+            onLockStatusChange={(next) => {
+              setPage(1);
+              setLockStatusFilter(next);
+            }}
+            onPageChange={setPage}
+            loading={tabLoading}
+          />
+        )}
 
-                    <td className="px-5 py-5 align-top">
-                      <strong className="block text-xs font-semibold text-[#344a70]">
-                        {item.applicant}
-                      </strong>
+        {activeTab === "bm_partner" && (
+          <BmPartnerTab
+            data={tabData}
+            onPageChange={setPage}
+            loading={tabLoading}
+            navigate={navigate}
+          />
+        )}
 
-                      <span className="mt-1 block text-[10px] text-slate-500">
-                        {item.profile}
-                      </span>
-                    </td>
+        {activeTab === "hub_spoke" && <HubSpokeTab data={tabData} />}
 
-                    <td className="px-5 py-5 align-top">
-                      <span className="block text-xs font-medium text-[#344a70]">
-                        {item.mobile}
-                      </span>
+        {activeTab === "field_visits" && (
+          <FieldVisitsTab
+            data={tabData}
+            onPageChange={setPage}
+            loading={tabLoading}
+            navigate={navigate}
+          />
+        )}
 
-                      <span className="mt-1 block text-[10px] text-slate-500">
-                        {item.pan}
-                      </span>
-                    </td>
+        {activeTab === "aging_sla" && (
+          <AgingSlaTab
+            data={tabData}
+            onPageChange={setPage}
+            loading={tabLoading}
+            navigate={navigate}
+          />
+        )}
 
-                    <td className="px-5 py-5 align-top">
-                      <strong className="whitespace-nowrap text-xs font-bold text-[#344a70]">
-                        {item.amountDisplay}
-                      </strong>
-                    </td>
+        {activeTab === "claims_leaves" && (
+          <ClaimsLeavesTab
+            data={tabData}
+            onPageChange={setPage}
+            loading={tabLoading}
+          />
+        )}
 
-                    <td className="px-5 py-5 align-top">
-                      <span className="block max-w-36 text-xs font-medium leading-5 text-[#344a70]">
-                        {item.property}
-                      </span>
-
-                      <span className="mt-1 block text-[10px] text-slate-500">
-                        {item.city}
-                      </span>
-                    </td>
-
-                    <td className="px-5 py-5 align-top">
-                      <span className="block max-w-36 text-xs font-medium leading-5 text-[#344a70]">
-                        {item.stage}
-                      </span>
-                    </td>
-
-                    <td className="px-5 py-5 align-top">
-                      <span
-                        className={`inline-flex max-w-44 rounded-full border px-3 py-1.5 text-[10px] font-black leading-4 ${statusClasses[item.status] || "border-slate-200 bg-slate-50 text-slate-600"}`}
-                      >
-                        {item.status}
-                      </span>
-                    </td>
-
-                    <td className="px-5 py-5 align-top">
-                      <button
-                        type="button"
-                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-xs font-black text-[#344a70] shadow-sm transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
-                      >
-                        <FaEye size={12} />
-                        Open
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            {filteredCases.length === 0 && (
-              <div className="grid min-h-56 place-content-center gap-3 text-center">
-                <span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-slate-100 text-slate-400">
-                  <FaSearch size={18} />
-                </span>
-
-                <strong className="text-sm font-black text-slate-700">
-                  No MIS records found
-                </strong>
-
-                <p className="text-xs text-slate-400">
-                  Change the selected filters and try again.
-                </p>
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-col gap-3 border-t border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-7">
-            <span className="text-xs font-medium text-slate-500">
-              Showing {filteredCases.length} of {pagination.total} records
-            </span>
-
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-[10px] font-black text-emerald-700">
-                <FaCheckCircle size={11} />
-                Report data ready
-              </span>
-
-              <button
-                type="button"
-                onClick={exportCsv}
-                disabled={filteredCases.length === 0}
-                className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#263f74] px-4 text-xs font-black text-white transition hover:bg-[#1a315e] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <FaDownload size={11} />
-                Export Results
-              </button>
-            </div>
-          </div>
-        </section>
+        {activeTab === "team_access" && (
+          <TeamAccessTab
+            data={tabData}
+            onPageChange={setPage}
+            loading={tabLoading}
+          />
+        )}
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FiChevronDown,
   FiChevronUp,
@@ -15,42 +15,163 @@ import {
   FiRefreshCw,
   FiX
 } from "react-icons/fi";
-import { fetchRoadRoute } from "../../../utils/geoUtils.js";
+import { calculateDistanceKm, fetchRoadRoute } from "../../../utils/geoUtils.js";
 import { attendanceApi } from "../attendanceApi.js";
 
-// Custom Leaflet Icons
-const createCustomIcon = (color, label, emoji) => {
+// Lightweight Leaflet Icons without heavy stacked box-shadows
+const createPinIcon = (color, text, size = 28, anchorOffset = [0, 0]) => {
+  const half = Math.round(size / 2);
   return L.divIcon({
     className: "custom-leaflet-marker",
     html: `
       <div style="
         background: ${color};
-        color: white;
-        border: 2px solid white;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.35);
-        border-radius: 50%;
-        width: 32px;
-        height: 32px;
+        color: #ffffff;
+        border: 2px solid #ffffff;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.35);
+        border-radius: 9999px;
+        width: ${size}px;
+        height: ${size}px;
         display: flex;
         align-items: center;
         justify-content: center;
-        font-weight: bold;
-        font-size: 14px;
+        font-family: system-ui, -apple-system, sans-serif;
+        font-weight: 700;
+        font-size: ${size <= 22 ? 10 : 12}px;
+        line-height: 1;
         user-select: none;
       ">
-        ${emoji || "📍"}
+        ${text}
       </div>
     `,
-    iconSize: [32, 32],
-    iconAnchor: [16, 16],
-    popupAnchor: [0, -18],
+    iconSize: [size, size],
+    iconAnchor: [half + anchorOffset[0], half + anchorOffset[1]],
+    popupAnchor: [0, -(half + 4)],
   });
 };
 
-const startIcon = createCustomIcon("#10b981", "Start", "🟢");
-const endIcon = createCustomIcon("#ef4444", "End", "🔴");
-const currentLiveIcon = createCustomIcon("#3b82f6", "Live", "📡");
-const waypointIcon = createCustomIcon("#6366f1", "Point", "•");
+const createStopBadgeIcon = (stopNumber, isStay = false) =>
+  createPinIcon(isStay ? "#4f46e5" : "#2563eb", String(stopNumber), isStay ? 24 : 20);
+
+const formatDurationShort = (ms) => {
+  if (!ms || ms < 60000) return "< 1m";
+  const totalMins = Math.round(ms / 60000);
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (hrs > 0) return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
+  return `${mins}m`;
+};
+
+const parsePointTimeMs = (value) => {
+  if (!value) return null;
+  const cleanStr = typeof value === "string" ? value.replace(" ", "T") : value;
+  const ts = new Date(cleanStr).getTime();
+  if (!Number.isNaN(ts)) return ts;
+  const fallbackTs = new Date(value).getTime();
+  return Number.isNaN(fallbackTs) ? null : fallbackTs;
+};
+
+// Group dense/stationary GPS pings (within 25m) into clean traceable journey stops
+const buildTraceableJourney = (rawPoints = [], startCoords = null, endCoords = null) => {
+  const validPoints = rawPoints
+    .map((p, idx) => {
+      const lat = Number(p.latitude ?? p.lat);
+      const lng = Number(p.longitude ?? p.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+        return null;
+      }
+      const recordedAt = p.recordedAt || p.recorded_at || null;
+      return {
+        ...p,
+        _idx: idx,
+        lat,
+        lng,
+        recordedAt,
+        timeMs: parsePointTimeMs(recordedAt),
+        locationName: p.locationName || p.location_name || null,
+      };
+    })
+    .filter(Boolean);
+
+  const stops = [];
+  const STOP_RADIUS_KM = 0.025; // 25 meters
+
+  for (const pt of validPoints) {
+    const currentStop = stops[stops.length - 1];
+    if (currentStop) {
+      const distFromAnchor = calculateDistanceKm(
+        currentStop.lat,
+        currentStop.lng,
+        pt.lat,
+        pt.lng
+      );
+
+      if (distFromAnchor <= STOP_RADIUS_KM) {
+        currentStop.pingCount += 1;
+        currentStop.toTime = pt.recordedAt || currentStop.toTime;
+        currentStop.toTimeMs = pt.timeMs ?? currentStop.toTimeMs;
+        if (pt.locationName && !currentStop.locationName) {
+          currentStop.locationName = pt.locationName;
+        }
+        if (pt.accuracy != null) currentStop.accuracy = pt.accuracy;
+        if (pt.speed != null) currentStop.speed = pt.speed;
+        continue;
+      }
+    }
+
+    const prevStop = stops[stops.length - 1];
+    const distFromPrevKm = prevStop
+      ? calculateDistanceKm(prevStop.lat, prevStop.lng, pt.lat, pt.lng)
+      : startCoords
+      ? calculateDistanceKm(startCoords[0], startCoords[1], pt.lat, pt.lng)
+      : 0;
+
+    stops.push({
+      id: pt.id || `stop-${stops.length + 1}`,
+      stopNumber: stops.length + 1,
+      lat: pt.lat,
+      lng: pt.lng,
+      fromTime: pt.recordedAt,
+      toTime: pt.recordedAt,
+      fromTimeMs: pt.timeMs,
+      toTimeMs: pt.timeMs,
+      pingCount: 1,
+      distanceFromPrevKm: Number(distFromPrevKm.toFixed(3)),
+      locationName: pt.locationName,
+      accuracy: pt.accuracy,
+      speed: pt.speed,
+    });
+  }
+
+  const enrichedStops = stops.map((s) => {
+    const durationMs =
+      s.fromTimeMs != null && s.toTimeMs != null
+        ? Math.max(0, s.toTimeMs - s.fromTimeMs)
+        : 0;
+    const isStationary = s.pingCount > 1 || durationMs >= 2 * 60 * 1000;
+    return {
+      ...s,
+      durationMs,
+      durationLabel: formatDurationShort(durationMs),
+      isStationary,
+    };
+  });
+
+  // Build smoothed trail coordinates (dedupe points < 5m apart to avoid jagged blobs)
+  const trailCoords = [];
+  const pushCoord = (lat, lng, minStepKm = 0.005) => {
+    const last = trailCoords[trailCoords.length - 1];
+    if (!last || calculateDistanceKm(last[0], last[1], lat, lng) >= minStepKm) {
+      trailCoords.push([lat, lng]);
+    }
+  };
+
+  if (startCoords) pushCoord(startCoords[0], startCoords[1], 0);
+  validPoints.forEach((pt) => pushCoord(pt.lat, pt.lng, 0.005));
+  if (endCoords) pushCoord(endCoords[0], endCoords[1], 0.005);
+
+  return { stops: enrichedStops, trailCoords };
+};
 
 export default function RouteMapModal({ attendanceId, onClose }) {
   const mapContainerRef = useRef(null);
@@ -58,6 +179,7 @@ export default function RouteMapModal({ attendanceId, onClose }) {
   const routeLayerGroupRef = useRef(null);
   const polylineRef = useRef(null);
   const glowPolylineRef = useRef(null);
+  const stopMarkersRef = useRef(new Map());
   const hasFittedBoundsRef = useRef(false);
   const lastAttendanceIdRef = useRef(attendanceId);
 
@@ -66,6 +188,7 @@ export default function RouteMapModal({ attendanceId, onClose }) {
   const [activeView, setActiveView] = useState("map"); // "map" | "timeline"
   const [travelMode, setTravelMode] = useState("exact"); // "exact" | "road"
   const [showStats, setShowStats] = useState(true);
+  const [showRawTimeline, setShowRawTimeline] = useState(false);
   const [routeStats, setRouteStats] = useState({
     roadDistanceKm: 0,
     isRoadRoute: false,
@@ -147,16 +270,36 @@ export default function RouteMapModal({ attendanceId, onClose }) {
 
   // Handler to manually fit map bounds to route
   const fitRouteBounds = useCallback(() => {
-    if (mapInstanceRef.current && polylineRef.current) {
+    if (!mapInstanceRef.current) return;
+    if (polylineRef.current) {
       try {
         mapInstanceRef.current.fitBounds(polylineRef.current.getBounds(), {
           padding: [45, 45],
-          maxZoom: 16,
+          maxZoom: 17,
         });
+        return;
       } catch (e) {
         console.warn("Could not fit bounds:", e);
       }
     }
+    const firstMarker = stopMarkersRef.current.values().next().value;
+    if (firstMarker) {
+      mapInstanceRef.current.setView(firstMarker.getLatLng(), 17);
+    }
+  }, []);
+
+  const focusStopOnMap = useCallback((stopId, lat, lng) => {
+    setActiveView("map");
+    setTimeout(() => {
+      const map = mapInstanceRef.current;
+      if (!map) return;
+      map.invalidateSize?.();
+      map.setView([lat, lng], 17, { animate: true });
+      const marker = stopMarkersRef.current.get(stopId);
+      if (marker) {
+        marker.openPopup();
+      }
+    }, 150);
   }, []);
 
   // 1. Initialize Map Instance Once
@@ -234,6 +377,38 @@ export default function RouteMapModal({ attendanceId, onClose }) {
     };
   }, []);
 
+  const journey = useMemo(() => {
+    const attData = routeData?.attendance || {};
+    const rawPts = routeData?.points || [];
+    const sLat = attData.startLatitude ?? attData.start_latitude;
+    const sLng = attData.startLongitude ?? attData.start_longitude;
+    const eLat =
+      attData.endLatitude ??
+      attData.end_latitude ??
+      attData.currentLatitude ??
+      attData.current_latitude;
+    const eLng =
+      attData.endLongitude ??
+      attData.end_longitude ??
+      attData.currentLongitude ??
+      attData.current_longitude;
+
+    const startCoords =
+      sLat && sLng && Number(sLat) !== 0 && Number(sLng) !== 0
+        ? [Number(sLat), Number(sLng)]
+        : null;
+    const endCoords =
+      eLat && eLng && Number(eLat) !== 0 && Number(eLng) !== 0
+        ? [Number(eLat), Number(eLng)]
+        : null;
+
+    return {
+      ...buildTraceableJourney(rawPts, startCoords, endCoords),
+      startCoords,
+      endCoords,
+    };
+  }, [routeData]);
+
   // 2. Render and Update Layers (Markers, Polyline) without recreating the map
   useEffect(() => {
     if (!routeData || !mapInstanceRef.current || !routeLayerGroupRef.current) return;
@@ -243,113 +418,155 @@ export default function RouteMapModal({ attendanceId, onClose }) {
     const layerGroup = routeLayerGroupRef.current;
 
     layerGroup.clearLayers();
+    stopMarkersRef.current.clear();
     polylineRef.current = null;
     glowPolylineRef.current = null;
 
-    const points = routeData.points || [];
     const att = routeData.attendance || {};
-
-    const startLat = att.startLatitude || att.start_latitude;
-    const startLng = att.startLongitude || att.start_longitude;
-    const endLat = att.endLatitude || att.end_latitude || att.currentLatitude || att.current_latitude;
-    const endLng = att.endLongitude || att.end_longitude || att.currentLongitude || att.current_longitude;
-
-    // Collect all valid waypoint coordinates
-    const keyCoords = [];
-
-    if (startLat && startLng) {
-      keyCoords.push([Number(startLat), Number(startLng)]);
-    }
-
-    points.forEach((p) => {
-      const pLat = p.latitude || p.lat;
-      const pLng = p.longitude || p.lng;
-      if (pLat && pLng) {
-        keyCoords.push([Number(pLat), Number(pLng)]);
-      }
-    });
-
-    if (endLat && endLng) {
-      const exists = keyCoords.some(
-        ([la, lo]) => Math.abs(la - Number(endLat)) < 0.0001 && Math.abs(lo - Number(endLng)) < 0.0001
-      );
-      if (!exists) {
-        keyCoords.push([Number(endLat), Number(endLng)]);
-      }
-    }
+    const { stops, trailCoords: keyCoords, startCoords, endCoords } = journey;
 
     const popupOptions = {
       autoPan: true,
-      autoPanPadding: [20, 20],
+      autoPanPadding: [24, 24],
       maxWidth: 280,
     };
 
-    // Add Start Marker
-    if (startLat && startLng) {
-      const startPos = [Number(startLat), Number(startLng)];
+    const startAndEndClose =
+      startCoords &&
+      endCoords &&
+      calculateDistanceKm(startCoords[0], startCoords[1], endCoords[0], endCoords[1]) <= 0.025;
+
+    // Render grouped stops cleanly (no 91-layer shadow pile)
+    const manyStops = stops.length > 20;
+    stops.forEach((stop) => {
+      const pos = [stop.lat, stop.lng];
+      const fromTimeStr = safeFormatTime(stop.fromTime);
+      const toTimeStr = safeFormatTime(stop.toTime);
+      const timeRange =
+        stop.pingCount > 1 && fromTimeStr !== toTimeStr
+          ? `${fromTimeStr} – ${toTimeStr}`
+          : fromTimeStr;
+
+      // Subtle stay radius ring when user stayed at a spot
+      if (stop.isStationary) {
+        const stayRing = L.circle(pos, {
+          radius: 25,
+          color: "#6366f1",
+          weight: 1.5,
+          opacity: 0.45,
+          fillColor: "#6366f1",
+          fillOpacity: 0.1,
+        });
+        layerGroup.addLayer(stayRing);
+      }
+
+      // Skip cluttered pin if it overlaps start/end on a pure stationary day (keep the radius + popup on start/end)
+      const overlapsStart =
+        startCoords &&
+        calculateDistanceKm(startCoords[0], startCoords[1], stop.lat, stop.lng) <= 0.02;
+      const overlapsEnd =
+        endCoords &&
+        calculateDistanceKm(endCoords[0], endCoords[1], stop.lat, stop.lng) <= 0.02;
+
+      const popupHtml = `
+        <div style="font-family: sans-serif; font-size: 12px; line-height: 1.45; color: #1e293b; padding: 2px;">
+          <b style="color: #4f46e5; font-size: 13px;">
+            ${stop.isStationary ? `🛑 Stop #${stop.stopNumber} (Stationary)` : `📍 Checkpoint #${stop.stopNumber}`}
+          </b><br/>
+          <b>Time:</b> ${timeRange}${stop.isStationary ? ` (${stop.durationLabel})` : ""}<br/>
+          <b>Location:</b> ${stop.locationName || "Route Waypoint"}<br/>
+          ${stop.pingCount > 1 ? `<b>GPS Pings:</b> ${stop.pingCount} updates grouped within 25m<br/>` : ""}
+          ${stop.distanceFromPrevKm > 0 ? `<b>Leg Distance:</b> ${stop.distanceFromPrevKm.toFixed(2)} km<br/>` : ""}
+          <b>Coords:</b> ${stop.lat.toFixed(5)}, ${stop.lng.toFixed(5)}
+        </div>
+      `;
+
+      // If there is only 1 stationary stop sitting right on top of Start/End, keep Start & End clearly visible
+      if (stops.length === 1 && (overlapsStart || overlapsEnd)) {
+        return;
+      }
+
+      let marker;
+      if (manyStops && !stop.isStationary) {
+        marker = L.circleMarker(pos, {
+          radius: 5,
+          color: "#ffffff",
+          weight: 1.5,
+          fillColor: "#3b82f6",
+          fillOpacity: 0.95,
+        }).bindPopup(popupHtml, popupOptions);
+      } else {
+        marker = L.marker(pos, {
+          icon: createStopBadgeIcon(stop.stopNumber, stop.isStationary),
+          zIndexOffset: stop.isStationary ? 500 : 300,
+        }).bindPopup(popupHtml, popupOptions);
+      }
+
+      stopMarkersRef.current.set(stop.id, marker);
+      layerGroup.addLayer(marker);
+    });
+
+    // Add Start Marker (always on top; offset slightly left if End is in exact same spot)
+    if (startCoords) {
       const startTimeStr = safeFormatTime(att.startTime || att.start_time);
       const startLocName = att.startLocation || att.start_location || "Start Location";
+      const startIcon = createPinIcon("#10b981", "S", 28, startAndEndClose ? [10, 0] : [0, 0]);
 
-      const startMarker = L.marker(startPos, { icon: startIcon }).bindPopup(
+      const startMarker = L.marker(startCoords, {
+        icon: startIcon,
+        zIndexOffset: 1000,
+      }).bindPopup(
         `
-        <div style="font-family: sans-serif; font-size: 12px; line-height: 1.4; color: #1e293b; padding: 2px;">
+        <div style="font-family: sans-serif; font-size: 12px; line-height: 1.45; color: #1e293b; padding: 2px;">
           <b style="color: #059669; font-size: 13px;">🟢 PUNCH IN (Start Work)</b><br/>
           <b>Time:</b> ${startTimeStr}<br/>
           <b>Location:</b> ${startLocName}<br/>
-          <b>Coords:</b> ${Number(startLat).toFixed(5)}, ${Number(startLng).toFixed(5)}
+          <b>Coords:</b> ${startCoords[0].toFixed(5)}, ${startCoords[1].toFixed(5)}
         </div>
       `,
         popupOptions
       );
+      stopMarkersRef.current.set("start", startMarker);
       layerGroup.addLayer(startMarker);
     }
 
-    // Add Waypoint Markers
-    points.forEach((p, idx) => {
-      const pLat = p.latitude || p.lat;
-      const pLng = p.longitude || p.lng;
-      if (!pLat || !pLng) return;
-
-      const pos = [Number(pLat), Number(pLng)];
-      const timeStr = safeFormatTime(p.recordedAt || p.recorded_at);
-
-      const wpMarker = L.marker(pos, { icon: waypointIcon }).bindPopup(
-        `
-        <div style="font-family: sans-serif; font-size: 12px; line-height: 1.4; color: #1e293b; padding: 2px;">
-          <b style="color: #4f46e5; font-size: 13px;">📍 Route Stop #${idx + 1}</b><br/>
-          <b>Time:</b> ${timeStr}<br/>
-          <b>Location:</b> ${p.locationName || p.location_name || "Waypoint Trail"}<br/>
-          <b>Coords:</b> ${Number(pLat).toFixed(5)}, ${Number(pLng).toFixed(5)}
-        </div>
-      `,
-        popupOptions
-      );
-      layerGroup.addLayer(wpMarker);
-    });
-
-    // Add End / Live Marker
+    // Add End / Live Marker (always on top; offset slightly right if Start is in exact same spot)
     const isLive = att.status === "IN_PROGRESS";
-    if (endLat && endLng) {
-      const endPos = [Number(endLat), Number(endLng)];
+    if (endCoords) {
       const endTimeStr = safeFormatTime(
         att.endTime || att.end_time || att.lastTrackedAt || att.last_tracked_at
       );
       const endLocName =
         att.endLocation || att.end_location || att.currentLocation || att.current_location || "Location";
+      const endIcon = createPinIcon(
+        isLive ? "#2563eb" : "#ef4444",
+        isLive ? "L" : "E",
+        28,
+        startAndEndClose ? [-10, 0] : [0, 0]
+      );
 
-      const endMarker = L.marker(endPos, { icon: isLive ? currentLiveIcon : endIcon }).bindPopup(
+      const stationarySummary =
+        stops.length === 1 && stops[0].isStationary
+          ? `<br/><b>Stay Summary:</b> ${stops[0].pingCount} GPS checks (${stops[0].durationLabel}) within 25m`
+          : "";
+
+      const endMarker = L.marker(endCoords, {
+        icon: endIcon,
+        zIndexOffset: 1100,
+      }).bindPopup(
         `
-        <div style="font-family: sans-serif; font-size: 12px; line-height: 1.4; color: #1e293b; padding: 2px;">
+        <div style="font-family: sans-serif; font-size: 12px; line-height: 1.45; color: #1e293b; padding: 2px;">
           <b style="color: ${isLive ? "#2563eb" : "#dc2626"}; font-size: 13px;">
             ${isLive ? "📡 LIVE CURRENT LOCATION" : "🔴 PUNCH OUT (End Work)"}
           </b><br/>
           <b>Time:</b> ${endTimeStr}<br/>
           <b>Location:</b> ${endLocName}<br/>
-          <b>Coords:</b> ${Number(endLat).toFixed(5)}, ${Number(endLng).toFixed(5)}
+          <b>Coords:</b> ${endCoords[0].toFixed(5)}, ${endCoords[1].toFixed(5)}${stationarySummary}
         </div>
       `,
         popupOptions
       );
+      stopMarkersRef.current.set("end", endMarker);
       layerGroup.addLayer(endMarker);
     }
 
@@ -362,32 +579,29 @@ export default function RouteMapModal({ attendanceId, onClose }) {
           calculating: false,
         });
 
-        // Glow Underlay line
         const glow = L.polyline(keyCoords, {
           color: "#1d4ed8",
-          weight: 7,
-          opacity: 0.6,
+          weight: 6,
+          opacity: 0.45,
           lineCap: "round",
           lineJoin: "round",
         });
         layerGroup.addLayer(glow);
         glowPolylineRef.current = glow;
 
-        // Main User Traveled Trail
         const polyline = L.polyline(keyCoords, {
           color: "#38bdf8",
-          weight: 4,
-          opacity: 1,
+          weight: 3.5,
+          opacity: 0.95,
           lineCap: "round",
           lineJoin: "round",
         });
         layerGroup.addLayer(polyline);
         polylineRef.current = polyline;
 
-        // Only auto-fit bounds on initial load, not during periodic live 5s background updates
         if (!hasFittedBoundsRef.current) {
           try {
-            map.fitBounds(polyline.getBounds(), { padding: [45, 45], maxZoom: 16 });
+            map.fitBounds(polyline.getBounds(), { padding: [45, 45], maxZoom: 17 });
             hasFittedBoundsRef.current = true;
           } catch (fitErr) {
             console.warn("fitBounds note:", fitErr);
@@ -410,21 +624,19 @@ export default function RouteMapModal({ attendanceId, onClose }) {
             calculating: false,
           });
 
-          // Glow Underlay line
           const glow = L.polyline(renderCoords, {
             color: "#1d4ed8",
-            weight: 7,
-            opacity: 0.5,
+            weight: 6,
+            opacity: 0.45,
             lineCap: "round",
             lineJoin: "round",
           });
           layerGroup.addLayer(glow);
           glowPolylineRef.current = glow;
 
-          // Main Road Route Line
           const polyline = L.polyline(renderCoords, {
             color: "#38bdf8",
-            weight: 4,
+            weight: 3.5,
             opacity: 0.95,
             dashArray: routeRes.isRoadRoute ? undefined : "6, 8",
             lineCap: "round",
@@ -433,10 +645,9 @@ export default function RouteMapModal({ attendanceId, onClose }) {
           layerGroup.addLayer(polyline);
           polylineRef.current = polyline;
 
-          // Only auto-fit bounds on initial load
           if (!hasFittedBoundsRef.current) {
             try {
-              map.fitBounds(polyline.getBounds(), { padding: [45, 45], maxZoom: 16 });
+              map.fitBounds(polyline.getBounds(), { padding: [45, 45], maxZoom: 17 });
               hasFittedBoundsRef.current = true;
             } catch (fitErr) {
               console.warn("fitBounds note:", fitErr);
@@ -444,15 +655,15 @@ export default function RouteMapModal({ attendanceId, onClose }) {
           }
         });
       }
-    } else if (keyCoords.length === 1 && !hasFittedBoundsRef.current) {
-      map.setView(keyCoords[0], 15);
+    } else if ((keyCoords.length === 1 || startCoords || endCoords) && !hasFittedBoundsRef.current) {
+      map.setView(keyCoords[0] || startCoords || endCoords, 17);
       hasFittedBoundsRef.current = true;
     }
 
     return () => {
       isSubscribed = false;
     };
-  }, [routeData, travelMode]);
+  }, [routeData, travelMode, journey]);
 
   if (!attendanceId) return null;
 
@@ -588,7 +799,9 @@ export default function RouteMapModal({ attendanceId, onClose }) {
                 {routeStats.isRoadRoute ? (
                   <span className="text-emerald-400 font-semibold">🛣️ Road route</span>
                 ) : (
-                  <span>{points.length} waypoints</span>
+                  <span>
+                    {journey.stops.length} {journey.stops.length === 1 ? "stop" : "stops"} ({points.length} pings)
+                  </span>
                 )}
               </div>
             </div>
@@ -630,7 +843,9 @@ export default function RouteMapModal({ attendanceId, onClose }) {
               }`}
             >
               <FiList className="h-3.5 w-3.5" />
-              <span>Timeline ({points.length})</span>
+              <span>
+                Timeline ({journey.stops.length} {journey.stops.length === 1 ? "Stop" : "Stops"})
+              </span>
             </button>
 
             {/* Trail Mode Switcher */}
@@ -703,10 +918,33 @@ export default function RouteMapModal({ attendanceId, onClose }) {
 
           {/* Timeline View */}
           <div className={`h-full overflow-y-auto p-3 sm:p-6 space-y-2.5 sm:space-y-3 ${activeView === "timeline" ? "" : "hidden"}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+              <p className="text-[11px] text-slate-400">
+                {showRawTimeline
+                  ? `Showing all ${points.length} raw GPS pings`
+                  : `Grouped into ${journey.stops.length} traceable ${journey.stops.length === 1 ? "stop" : "stops"} (tap any stop to locate on map)`}
+              </p>
+              {points.length > journey.stops.length && (
+                <button
+                  type="button"
+                  onClick={() => setShowRawTimeline((prev) => !prev)}
+                  className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                >
+                  {showRawTimeline ? `Show Stops (${journey.stops.length})` : `Show Raw Pings (${points.length})`}
+                </button>
+              )}
+            </div>
+
             {/* Start Point */}
-            <div className="flex items-start gap-2.5 sm:gap-3 rounded-2xl bg-white/5 p-3 sm:p-4 border border-emerald-500/30">
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400 font-bold shrink-0">
-                🟢
+            <button
+              type="button"
+              onClick={() =>
+                journey.startCoords && focusStopOnMap("start", journey.startCoords[0], journey.startCoords[1])
+              }
+              className="w-full text-left flex items-start gap-2.5 sm:gap-3 rounded-2xl bg-white/5 p-3 sm:p-4 border border-emerald-500/30 hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400 font-bold shrink-0 text-xs">
+                S
               </div>
               <div className="flex-1 text-xs min-w-0">
                 <div className="flex items-center justify-between gap-2">
@@ -720,14 +958,14 @@ export default function RouteMapModal({ attendanceId, onClose }) {
                   </p>
                 )}
               </div>
-            </div>
+            </button>
 
-            {/* Waypoints */}
+            {/* Stops or Raw Waypoints */}
             {points.length === 0 ? (
               <div className="rounded-xl border border-white/5 bg-white/5 p-4 text-center text-xs text-slate-400">
                 No intermediate route checkpoints recorded for this work session.
               </div>
-            ) : (
+            ) : showRawTimeline ? (
               points.map((pt, i) => (
                 <div
                   key={pt.id || i}
@@ -751,18 +989,77 @@ export default function RouteMapModal({ attendanceId, onClose }) {
                   </div>
                 </div>
               ))
+            ) : (
+              journey.stops.map((stop) => {
+                const fromT = safeFormatTime(stop.fromTime);
+                const toT = safeFormatTime(stop.toTime);
+                const timeText = stop.pingCount > 1 && fromT !== toT ? `${fromT} – ${toT}` : fromT;
+                const targetId =
+                  journey.stops.length === 1 && journey.endCoords ? "end" : stop.id;
+
+                return (
+                  <button
+                    key={stop.id}
+                    type="button"
+                    onClick={() => focusStopOnMap(targetId, stop.lat, stop.lng)}
+                    className="w-full text-left flex items-start gap-2.5 sm:gap-3 rounded-2xl bg-white/5 p-3 sm:p-4 border border-white/10 hover:border-indigo-400/50 hover:bg-white/10 transition-colors cursor-pointer"
+                  >
+                    <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300 font-bold shrink-0 text-xs">
+                      #{stop.stopNumber}
+                    </div>
+                    <div className="flex-1 text-xs min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-indigo-200 truncate">
+                          {stop.locationName || `Stop #${stop.stopNumber}`}
+                        </span>
+                        <span className="font-mono text-slate-300 text-[11px] sm:text-xs shrink-0">
+                          {timeText}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] sm:text-[11px]">
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 font-medium ${
+                            stop.isStationary
+                              ? "bg-amber-500/15 text-amber-300 border border-amber-400/20"
+                              : "bg-cyan-500/15 text-cyan-300 border border-cyan-400/20"
+                          }`}
+                        >
+                          {stop.isStationary
+                            ? `Stationary • ${stop.durationLabel} (${stop.pingCount} pings)`
+                            : "Moving checkpoint"}
+                        </span>
+                        {stop.distanceFromPrevKm > 0 && (
+                          <span className="text-slate-400 font-mono">
+                            +{stop.distanceFromPrevKm.toFixed(2)} km from previous
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[10px] sm:text-[11px] text-slate-400 font-mono mt-1 truncate">
+                        Coords: {stop.lat.toFixed(5)}, {stop.lng.toFixed(5)}
+                        {stop.accuracy ? ` • GPS: ±${Number(stop.accuracy).toFixed(0)}m` : ""}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })
             )}
 
             {/* End Point */}
             {(att.endLatitude || att.end_latitude || att.currentLatitude || att.current_latitude) && (
-              <div className="flex items-start gap-2.5 sm:gap-3 rounded-2xl bg-white/5 p-3 sm:p-4 border border-red-500/30">
-                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-red-500/20 text-red-400 font-bold shrink-0">
-                  {att.status === "COMPLETED" ? "🔴" : "📡"}
+              <button
+                type="button"
+                onClick={() =>
+                  journey.endCoords && focusStopOnMap("end", journey.endCoords[0], journey.endCoords[1])
+                }
+                className="w-full text-left flex items-start gap-2.5 sm:gap-3 rounded-2xl bg-white/5 p-3 sm:p-4 border border-red-500/30 hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-red-500/20 text-red-400 font-bold shrink-0 text-xs">
+                  {att.status === "IN_PROGRESS" ? "L" : "E"}
                 </div>
                 <div className="flex-1 text-xs min-w-0">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-red-400 text-xs sm:text-sm">
-                      {att.status === "COMPLETED" ? "Punch-Out Exit" : "Current Live Location"}
+                      {att.status === "IN_PROGRESS" ? "Current Live Location" : "Punch-Out / End Work"}
                     </span>
                     <span className="font-mono text-slate-300 text-[11px] sm:text-xs shrink-0">
                       {safeFormatTime(att.endTime || att.end_time || att.lastTrackedAt || att.last_tracked_at)}
@@ -774,7 +1071,7 @@ export default function RouteMapModal({ attendanceId, onClose }) {
                     {att.endLongitude || att.end_longitude || att.currentLongitude || att.current_longitude}
                   </p>
                 </div>
-              </div>
+              </button>
             )}
           </div>
         </div>

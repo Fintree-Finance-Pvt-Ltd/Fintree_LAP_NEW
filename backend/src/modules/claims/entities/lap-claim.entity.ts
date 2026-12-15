@@ -145,6 +145,10 @@ export class LapClaim {
   })
   approvedBy?: number;
 
+  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'approved_by' })
+  approver?: User;
+
   @Column({ name: 'approved_at', type: 'datetime', precision: 6, nullable: true })
   approvedAt?: Date;
 
@@ -155,6 +159,10 @@ export class LapClaim {
     nullable: true,
   })
   rejectedBy?: number;
+
+  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'rejected_by' })
+  rejector?: User;
 
   @Column({ name: 'rejected_at', type: 'datetime', precision: 6, nullable: true })
   rejectedAt?: Date;
@@ -198,6 +206,10 @@ export class LapClaim {
     nullable: true,
   })
   updatedBy?: number;
+
+  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'updated_by' })
+  updatedByUser?: User;
 
   @CreateDateColumn({ name: 'created_at', precision: 6 })
   createdAt: Date;

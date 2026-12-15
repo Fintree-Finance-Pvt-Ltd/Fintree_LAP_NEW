@@ -26,20 +26,26 @@ export default function StartWorkModal() {
     startWork,
     isSubmitting,
     isWorkStarted,
+    isRmUser,
     currentCoords,
   } = useAttendance();
+
+  const regionLabel =
+    [user?.stateName, user?.countryName].filter(Boolean).join(", ") ||
+    user?.location ||
+    user?.mobile ||
+    "Workspace";
 
   const [currentTime, setCurrentTime] = useState(new Date());
   const [acquiringGps, setAcquiringGps] = useState(false);
   const [errorMessage, setErrorMessage] = useState(null);
   const [geoState, setGeoState] = useState(() => {
     const cached = getLastKnownCoords();
-    const spokeName = typeof user?.spoke === "object" ? user?.spoke?.name : user?.spoke;
     return {
       loading: !cached,
       latitude: cached?.latitude ?? null,
       longitude: cached?.longitude ?? null,
-      address: cached ? "Location acquired" : spokeName ? `Spoke: ${spokeName}` : "",
+      address: cached ? "Location acquired" : regionLabel ? `Area: ${regionLabel}` : "",
       error: null,
     };
   });
@@ -56,8 +62,6 @@ export default function StartWorkModal() {
     setErrorMessage(null);
     setGeoState((prev) => ({ ...prev, loading: true, error: null }));
 
-    const spokeName = typeof user?.spoke === "object" ? user?.spoke?.name : user?.spoke;
-
     try {
       const pos = await getCurrentGPSPosition(9000);
       const lat = parseFloat(pos.latitude.toFixed(7));
@@ -65,7 +69,7 @@ export default function StartWorkModal() {
 
       let resolvedAddress = await reverseGeocodeCoords(lat, lng);
       if (!resolvedAddress) {
-        resolvedAddress = spokeName ? `Spoke: ${spokeName}` : `Location (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+        resolvedAddress = regionLabel ? `${regionLabel}` : `Location (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
       }
 
       setGeoState({
@@ -89,7 +93,7 @@ export default function StartWorkModal() {
     } finally {
       setAcquiringGps(false);
     }
-  }, [user?.spoke]);
+  }, [regionLabel]);
 
   // Capture Geolocation & Real Place Name on modal open
   useEffect(() => {
@@ -123,10 +127,6 @@ export default function StartWorkModal() {
 
   const handleStartWorkClick = async () => {
     setErrorMessage(null);
-    const spoke =
-      typeof user?.spoke === "object"
-        ? user?.spoke?.name
-        : user?.spoke || "Workspace";
 
     let lat = geoState.latitude ?? currentCoords?.latitude ?? null;
     let lng = geoState.longitude ?? currentCoords?.longitude ?? null;
@@ -165,10 +165,9 @@ export default function StartWorkModal() {
     }
 
     const payload = {
-      location: address || spoke || "Office Workspace",
+      location: address || regionLabel || "Office Workspace",
       latitude: Number(lat),
       longitude: Number(lng),
-      spoke,
     };
 
     const res = await startWork(payload);
@@ -191,26 +190,23 @@ export default function StartWorkModal() {
     hour12: true,
   });
 
-  const spoke =
-    typeof user?.spoke === "object"
-      ? user?.spoke?.name || "Workspace"
-      : user?.spoke || "Workspace";
-
   return (
     <div className="fixed inset-0 z-[9999] flex items-end justify-center bg-slate-950/70 p-3 backdrop-blur-md transition-all animate-fadeIn sm:items-center sm:p-4">
       <div className="relative max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-white/20 bg-gradient-to-b from-[#0f2942] to-[#081a2c] text-white shadow-2xl transition-all sm:rounded-3xl">
         {/* Decorative Top Accent Bar */}
         <div className="h-2 w-full bg-gradient-to-r from-blue-500 via-indigo-500 to-cyan-400" />
 
-        {/* Close / Dismiss Button */}
-        <button
-          type="button"
-          onClick={dismissStartModalForSession}
-          className="absolute right-4 top-5 rounded-full p-2 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
-          title="Remind me later"
-        >
-          <FiX className="h-5 w-5" />
-        </button>
+        {/* Close / Dismiss Button (hidden for RM because punch-in is mandatory) */}
+        {!isRmUser && (
+          <button
+            type="button"
+            onClick={dismissStartModalForSession}
+            className="absolute right-4 top-5 rounded-full p-2 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+            title="Remind me later"
+          >
+            <FiX className="h-5 w-5" />
+          </button>
+        )}
 
         <div className="p-5 sm:p-6 md:p-8">
           {/* Header Title */}
@@ -261,7 +257,7 @@ export default function StartWorkModal() {
                 <span>Employee</span>
               </div>
               <span className="break-words font-semibold text-white sm:text-right">
-                {user?.name || user?.email || "User"} ({spoke})
+                {user?.name || user?.mobile || user?.email || "User"} ({regionLabel})
               </span>
             </div>
 
@@ -325,15 +321,17 @@ export default function StartWorkModal() {
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={dismissStartModalForSession}
-              disabled={isSubmitting}
-              className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800/80 py-3.5 px-5 text-sm font-semibold text-slate-300 transition-colors hover:bg-slate-700/90 hover:text-white cursor-pointer"
-            >
-              <FiClock className="h-4 w-4 text-amber-400" />
-              <span>Remind Me Later</span>
-            </button>
+            {!isRmUser && (
+              <button
+                type="button"
+                onClick={dismissStartModalForSession}
+                disabled={isSubmitting}
+                className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800/80 py-3.5 px-5 text-sm font-semibold text-slate-300 transition-colors hover:bg-slate-700/90 hover:text-white cursor-pointer"
+              >
+                <FiClock className="h-4 w-4 text-amber-400" />
+                <span>Remind Me Later</span>
+              </button>
+            )}
           </div>
 
           <div className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-slate-400">

@@ -92,8 +92,10 @@ function normalizeUser(user) {
       user?.id,
     name:
       user?.name || "-",
+    mobile:
+      user?.mobile || "-",
     email:
-      user?.email || "-",
+      user?.email || "",
     role:
       user?.role?.name ||
       user?.role?.code ||
@@ -394,9 +396,15 @@ export default function UserMappingTab() {
                               {user.name || "-"}
                             </strong>
 
-                            <span className="mt-1 block text-xs text-slate-500">
-                              {user.email || "-"}
+                            <span className="mt-1 block text-xs font-semibold text-indigo-600">
+                              {user.mobile || "-"}
                             </span>
+
+                            {user.email && (
+                              <span className="block text-xs text-slate-500">
+                                {user.email}
+                              </span>
+                            )}
                           </td>
 
                           <td

@@ -1,6 +1,15 @@
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowLeft,
+  Building2,
+  CheckCircle2,
+  FileText,
+  MapPin,
+  Phone,
+  Users,
+} from "lucide-react";
 
 import AppCard from "../../../components/common/AppCard.jsx";
 import AppLoader from "../../../components/common/AppLoader.jsx";
@@ -158,11 +167,11 @@ const formatDateTime = (value) => {
 
 function InfoTile({ label, value }) {
   return (
-    <div className="rounded-2xl border border-slate-100 bg-white p-4">
-      <p className="text-[10px] font-extrabold uppercase tracking-wide text-slate-400">
+    <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 sm:p-3.5">
+      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
         {label}
       </p>
-      <p className="mt-1 text-sm font-bold text-slate-800">
+      <p className="mt-1 break-words text-xs font-semibold text-slate-800 sm:text-sm">
         {String(value ?? "").trim() || "—"}
       </p>
     </div>
@@ -194,15 +203,22 @@ function normalizeRoles(user) {
 }
 
 export default function ApplicationDetailsPage() {
+  const navigate = useNavigate();
   const { applicationId } = useParams();
   const queryClient = useQueryClient();
 
   const { user } = useAuth();
   const roles = normalizeRoles(user);
-  const isRM = roles.includes("RM");
+  const canSubmitToBm = roles.some((r) =>
+    ["RM", "BM", "ADMIN", "CLUSTER_MANAGER", "STATE_HEAD"].includes(r),
+  );
+  const canBmReview = roles.some((r) =>
+    ["BM", "ADMIN", "CLUSTER_MANAGER", "STATE_HEAD"].includes(r),
+  );
 
   const [showAllDocuments, setShowAllDocuments] = useState(false);
   const [submitMessage, setSubmitMessage] = useState("");
+  const [mobileSection, setMobileSection] = useState("ALL");
 
   const submitToBm = useMutation({
     mutationFn: () => rmApi.submitToBm(applicationId),
@@ -305,7 +321,42 @@ export default function ApplicationDetailsPage() {
   }
 
   const workflowFlags = unwrapPayload(workflowQuery.data) ?? {};
-  const workflowSteps = buildWorkflowTimeline(workflowFlags);
+  const appStageUpper = String(application.stage || "").toUpperCase();
+  const appStatusUpper = String(application.status || "").toUpperCase();
+  const isBmReached =
+    Boolean(workflowFlags.submittedToBm) ||
+    appStageUpper === "BM" ||
+    [
+      "SUBMITTED_TO_BM",
+      "BM_PENDING",
+      "BM_QUERY",
+      "BM_APPROVED",
+      "BM_REJECTED",
+    ].includes(appStatusUpper) ||
+    Boolean(application.sentToPartnerId);
+  const isBmDecided =
+    ["BM_APPROVED", "BM_REJECTED"].includes(appStatusUpper) ||
+    Boolean(application.sentToPartnerId);
+
+  const baseTimeline = buildWorkflowTimeline({
+    ...workflowFlags,
+    submittedToBm: isBmReached,
+  });
+
+  const workflowSteps = [
+    ...baseTimeline,
+    {
+      key: "bmDecision",
+      label:
+        appStatusUpper === "BM_REJECTED"
+          ? "BM Rejected"
+          : application.sentToPartner?.name
+            ? `Sent to ${application.sentToPartner.name}`
+            : "BM Decision & Partner Routing",
+      completed: isBmDecided,
+      rejected: appStatusUpper === "BM_REJECTED",
+    },
+  ];
 
   const documents = unwrapArray(documentsQuery.data);
 
@@ -347,16 +398,45 @@ export default function ApplicationDetailsPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f6f8fb] p-6 text-slate-800">
-      <div className="mx-auto max-w-[1600px] space-y-6">
+    <div className="space-y-4 text-slate-800 sm:space-y-6">
+      <div className="mx-auto max-w-[1600px] space-y-4 sm:space-y-6">
+        {/* Top Mobile/Desktop Action Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back
+          </button>
+
+          {applicant.mobile && (
+            <a
+              href={`tel:${String(applicant.mobile).replace(/[^\d+]/g, "")}`}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100"
+            >
+              <Phone className="h-3.5 w-3.5" />
+              Call Applicant
+            </a>
+          )}
+        </div>
+
         {/* Header */}
-        <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 text-slate-900 shadow-sm transition-all">
-          <div className="flex flex-col gap-8 lg:flex-row lg:items-center lg:justify-between">
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 text-slate-900 shadow-xs sm:rounded-3xl sm:p-7">
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between lg:gap-8">
             {/* Left Column: Details */}
-            <div className="space-y-4 max-w-xl">
-              <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
-                <span className="h-1.5 w-1.5 rounded-full bg-blue-600 animate-pulse" />
-                Live Case Profile
+            <div className="max-w-xl space-y-3 sm:space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-600" />
+                  Live Case Profile
+                </div>
+                {Number(application.requestedAmount) > 0 && (
+                  <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-bold tabular-nums text-slate-800">
+                    {formatAmount(application.requestedAmount)}
+                  </span>
+                )}
               </div>
 
               <PageHeader
@@ -365,46 +445,88 @@ export default function ApplicationDetailsPage() {
                   `Application #${applicationId}`
                 }
                 subtitle={application.customerName || "Applicant case details"}
-                className="text-slate-900 text-2xl font-bold tracking-tight"
+                className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl"
               />
 
-              {/* Badges & Progress Bar */}
-              <div className="flex flex-col gap-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-lg bg-slate-100 border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600">
-                    Stage:{" "}
-                    <strong className="text-slate-900 font-semibold">
-                      {formatLabel(application.stage)}
-                    </strong>
-                  </span>
+              {/* Badges */}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-600">
+                  Stage:{" "}
+                  <strong className="font-semibold text-slate-900">
+                    {formatLabel(application.stage)}
+                  </strong>
+                </span>
 
-                  <span className="rounded-lg bg-slate-100 border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600">
-                    Status:{" "}
-                    <strong className="text-slate-900 font-semibold">
-                      {formatLabel(application.status)}
+                <span
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+                    appStatusUpper === "BM_APPROVED"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : appStatusUpper === "BM_REJECTED"
+                        ? "border-rose-200 bg-rose-50 text-rose-700"
+                        : appStatusUpper === "BM_QUERY"
+                          ? "border-amber-200 bg-amber-50 text-amber-700"
+                          : "border-blue-200 bg-blue-50 text-blue-700"
+                  }`}
+                >
+                  Status: {formatLabel(application.status)}
+                </span>
+
+                {(application.productName || application.product?.name) && (
+                  <span className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700">
+                    Product:{" "}
+                    <strong className="font-bold">
+                      {application.productName || application.product?.name}
+                      {(application.productCode || application.product?.code)
+                        ? ` (${application.productCode || application.product?.code})`
+                        : ""}
                     </strong>
                   </span>
-                </div>
+                )}
               </div>
 
-              {isRM && (
-                <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-                  <button
-                    type="button"
-                    disabled={
-                      submitToBm.isPending ||
-                      String(application.status || "").toUpperCase() ===
-                        "BM_PENDING" ||
-                      String(application.stage || "").toUpperCase() !== "RM"
-                    }
-                    onClick={() => {
-                      setSubmitMessage("");
-                      submitToBm.mutate();
-                    }}
-                    className="inline-flex w-fit items-center justify-center rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-extrabold uppercase tracking-wide text-white shadow-sm transition-all hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-                  >
-                    {submitToBm.isPending ? "Submitting..." : "Submit to BM"}
-                  </button>
+              {(application.sentToPartner?.name || application.bmRemarks) && (
+                <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3 text-xs text-slate-700">
+                  {application.sentToPartner?.name && (
+                    <div className="flex items-center gap-1.5 font-bold text-emerald-800">
+                      <Building2 className="h-3.5 w-3.5" />
+                      Routed to Partner: {application.sentToPartner.name}
+                    </div>
+                  )}
+                  {application.bmRemarks && (
+                    <p className="mt-1 text-slate-600">
+                      <span className="font-semibold">BM Remarks:</span>{" "}
+                      {application.bmRemarks}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {(canSubmitToBm || canBmReview) && (
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  {canSubmitToBm && appStageUpper === "RM" && (
+                    <button
+                      type="button"
+                      disabled={submitToBm.isPending}
+                      onClick={() => {
+                        setSubmitMessage("");
+                        submitToBm.mutate();
+                      }}
+                      className="inline-flex w-full items-center justify-center rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-bold uppercase tracking-wide text-white shadow-xs transition-all hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300 sm:w-fit"
+                    >
+                      {submitToBm.isPending ? "Submitting..." : "Submit to BM"}
+                    </button>
+                  )}
+
+                  {canBmReview &&
+                    appStageUpper === "BM" &&
+                    appStatusUpper === "BM_PENDING" && (
+                      <Link
+                        to={`/bmReview/${application.id}`}
+                        className="inline-flex w-full items-center justify-center rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold uppercase tracking-wide text-white shadow-xs transition-all hover:bg-emerald-700 sm:w-fit"
+                      >
+                        BM Review &amp; Send to Partner →
+                      </Link>
+                    )}
 
                   {submitMessage && (
                     <span className="text-xs font-bold text-blue-700">
@@ -416,7 +538,7 @@ export default function ApplicationDetailsPage() {
             </div>
 
             {/* Right Column: Key Metrics Grid */}
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:w-[480px] shrink-0">
+            <div className="grid shrink-0 grid-cols-2 gap-2.5 sm:grid-cols-4 lg:w-[460px]">
               {[
                 { label: "Documents", count: documents.length },
                 { label: "Co-Applicants", count: coApplicants.length },
@@ -425,12 +547,12 @@ export default function ApplicationDetailsPage() {
               ].map((metric, i) => (
                 <div
                   key={i}
-                  className="group rounded-2xl border border-slate-200 bg-slate-50/50 p-4 transition-all duration-200 hover:border-blue-300 hover:bg-blue-50/30 hover:shadow-sm"
+                  className="group rounded-2xl border border-slate-200 bg-slate-50/60 p-3.5 transition-all hover:border-blue-300 hover:bg-blue-50/30 sm:p-4"
                 >
-                  <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 sm:text-[11px]">
                     {metric.label}
                   </p>
-                  <p className="mt-2 text-3xl font-extrabold text-slate-900 group-hover:text-blue-600 transition-colors">
+                  <p className="mt-1.5 text-2xl font-extrabold tabular-nums text-slate-900 group-hover:text-blue-600 sm:mt-2 sm:text-3xl">
                     {metric.count}
                   </p>
                 </div>
@@ -439,85 +561,124 @@ export default function ApplicationDetailsPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+        {/* Mobile Quick Section Switcher */}
+        <div className="flex gap-1.5 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1.5 xl:hidden">
+          {[
+            { id: "ALL", label: "All Details", icon: Users },
+            { id: "DOCS", label: `Documents (${documents.length})`, icon: FileText },
+            { id: "AUDIT", label: `Timeline & Audit (${historyItems.length})`, icon: CheckCircle2 },
+            { id: "GEO", label: `Visits & Geo (${geoLocations.length})`, icon: MapPin },
+          ].map((pill) => {
+            const Icon = pill.icon;
+            const active = mobileSection === pill.id;
+            return (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => setMobileSection(pill.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                  active
+                    ? "bg-blue-600 text-white"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {pill.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-3">
           {/* Left */}
-          <div className="space-y-6 xl:col-span-2">
-            <AppCard className="p-6">
-              <SectionTitle
-                title="Collected Applicant Details"
-                subtitle="Primary applicant data fetched from application API."
-              />
+          <div
+            className={`space-y-4 sm:space-y-6 xl:col-span-2 ${
+              mobileSection === "DOCS" || mobileSection === "AUDIT" ? "hidden xl:block" : ""
+            }`}
+          >
+            <div
+              className={
+                mobileSection === "GEO"
+                  ? "hidden space-y-4 sm:space-y-6 xl:block"
+                  : "space-y-4 sm:space-y-6"
+              }
+            >
+                <AppCard className="p-4 sm:p-6">
+                  <SectionTitle
+                    title="Collected Applicant Details"
+                    subtitle="Primary applicant data fetched from application API."
+                  />
 
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                <InfoTile label="Applicant Name" value={applicant.name} />
-                <InfoTile label="Mobile" value={applicant.mobile} />
-                <InfoTile label="Email" value={applicant.email} />
-                <InfoTile label="PAN" value={applicant.pan} />
-                <InfoTile label="Aadhaar / OVD" value={applicant.aadhaar} />
-                <InfoTile
-                  label="Occupation"
-                  value={formatLabel(applicant.occupation)}
-                />
-                <InfoTile
-                  label="Business Name"
-                  value={applicant.businessName}
-                />
-                <InfoTile
-                  label="Application Stage"
-                  value={formatLabel(application.stage)}
-                />
-                <InfoTile
-                  label="Application Status"
-                  value={formatLabel(application.status)}
-                />
-              </div>
-            </AppCard>
+                  <div className="grid grid-cols-2 gap-3 md:grid-cols-3 sm:gap-4">
+                    <InfoTile label="Applicant Name" value={applicant.name} />
+                    <InfoTile label="Mobile" value={applicant.mobile} />
+                    <InfoTile label="Email" value={applicant.email} />
+                    <InfoTile label="PAN" value={applicant.pan} />
+                    <InfoTile label="Aadhaar / OVD" value={applicant.aadhaar} />
+                    <InfoTile
+                      label="Occupation"
+                      value={formatLabel(applicant.occupation)}
+                    />
+                    <InfoTile
+                      label="Business Name"
+                      value={applicant.businessName}
+                    />
+                    <InfoTile
+                      label="Application Stage"
+                      value={formatLabel(application.stage)}
+                    />
+                    <InfoTile
+                      label="Application Status"
+                      value={formatLabel(application.status)}
+                    />
+                  </div>
+                </AppCard>
 
-            <AppCard className="p-6">
-              <SectionTitle
-                title="Address & Property Details"
-                subtitle="Address, collateral and valuation details collected during lead creation."
-              />
+                <AppCard className="p-4 sm:p-6">
+                  <SectionTitle
+                    title="Address & Property Details"
+                    subtitle="Address, collateral and valuation details collected during lead creation."
+                  />
 
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                <InfoTile
-                  label="Property Category"
-                  value={application.propertyCategory}
-                />
-                <InfoTile
-                  label="Property Type"
-                  value={application.propertyType}
-                />
-                <InfoTile
-                  label="Property Value"
-                  value={formatAmount(
-                    application.marketValue || application.propertyValue,
-                  )}
-                />
-                <InfoTile
-                  label="Property Address"
-                  value={application.propertyAddress}
-                />
-                <InfoTile
-                  label="City"
-                  value={application.propertyCity || application.city}
-                />
-                <InfoTile
-                  label="State"
-                  value={application.propertyState || application.state}
-                />
-                <InfoTile
-                  label="Pincode"
-                  value={application.propertyPincode || application.pinCode}
-                />
-              </div>
-            </AppCard>
+                  <div className="grid grid-cols-2 gap-3 md:grid-cols-3 sm:gap-4">
+                    <InfoTile
+                      label="Property Category"
+                      value={application.propertyCategory}
+                    />
+                    <InfoTile
+                      label="Property Type"
+                      value={application.propertyType}
+                    />
+                    <InfoTile
+                      label="Property Value"
+                      value={formatAmount(
+                        application.marketValue || application.propertyValue,
+                      )}
+                    />
+                    <InfoTile
+                      label="Property Address"
+                      value={application.propertyAddress}
+                    />
+                    <InfoTile
+                      label="City"
+                      value={application.propertyCity || application.city}
+                    />
+                    <InfoTile
+                      label="State"
+                      value={application.propertyState || application.state}
+                    />
+                    <InfoTile
+                      label="Pincode"
+                      value={application.propertyPincode || application.pinCode}
+                    />
+                  </div>
+                </AppCard>
 
-            <AppCard className="p-6">
-              <SectionTitle
-                title="Co-Applicant Details"
-                subtitle="Co-applicant details fetched from co-applicant API."
-              />
+                <AppCard className="p-4 sm:p-6">
+                  <SectionTitle
+                    title="Co-Applicant Details"
+                    subtitle="Co-applicant details fetched from co-applicant API."
+                  />
 
               {coApplicantsQuery.isLoading ? (
                 <div className="rounded-2xl bg-slate-50 p-6 text-sm font-bold text-slate-400">
@@ -569,7 +730,7 @@ export default function ApplicationDetailsPage() {
               )}
             </AppCard>
 
-            <AppCard className="p-6">
+            <AppCard className="p-4 sm:p-6">
               <SectionTitle
                 title="Contact Person Details"
                 subtitle="Contact/reference details fetched from contact person API."
@@ -618,14 +779,15 @@ export default function ApplicationDetailsPage() {
                 </div>
               )}
             </AppCard>
+            </div>
 
-            <AppCard className="p-6">
+            <AppCard className="p-4 sm:p-6">
               <SectionTitle
                 title="Verification, Geo & Charges"
                 subtitle="Additional details collected from visits, geo-location and charges APIs."
               />
 
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
                 <InfoTile label="Field Visits" value={fieldVisits.length} />
                 <InfoTile label="Geo Locations" value={geoLocations.length} />
                 <InfoTile label="Charges / Receipts" value={charges.length} />
@@ -660,8 +822,9 @@ export default function ApplicationDetailsPage() {
           </div>
 
           {/* Right */}
-          <div className="space-y-6">
-            <AppCard className="p-6">
+          <div className="space-y-4 sm:space-y-6">
+            <div className={mobileSection === "AUDIT" || mobileSection === "GEO" ? "hidden xl:block" : ""}>
+            <AppCard className="p-4 sm:p-6">
               <div className="mb-5 flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-extrabold uppercase tracking-wide text-slate-900">
@@ -764,11 +927,13 @@ export default function ApplicationDetailsPage() {
                 </div>
               )}
             </AppCard>
+            </div>
 
-            <AppCard className="p-6">
+            <div className={`space-y-4 sm:space-y-6 ${mobileSection === "DOCS" || mobileSection === "GEO" ? "hidden xl:block" : ""}`}>
+            <AppCard className="p-4 sm:p-6">
               <SectionTitle
                 title="Live Activity Timeline"
-                subtitle="Generated from live workflow API flags."
+                subtitle="Live workflow progress across RM, BM & Partner."
               />
 
               <div className="relative space-y-5 border-l-2 border-slate-200 pl-5">
@@ -784,30 +949,36 @@ export default function ApplicationDetailsPage() {
                     <div key={item.key || item.label} className="relative">
                       <span
                         className={`absolute -left-[27px] top-1 h-3 w-3 rounded-full border-2 border-white ${
-                          item.completed
-                            ? "bg-emerald-500"
-                            : isCurrent
-                              ? "bg-blue-600"
-                              : "bg-slate-300"
+                          item.rejected
+                            ? "bg-rose-500"
+                            : item.completed
+                              ? "bg-emerald-500"
+                              : isCurrent
+                                ? "bg-blue-600"
+                                : "bg-slate-300"
                         }`}
                       />
 
                       <p
                         className={`text-sm font-extrabold ${
-                          item.completed || isCurrent
-                            ? "text-slate-800"
-                            : "text-slate-400"
+                          item.rejected
+                            ? "text-rose-700"
+                            : item.completed || isCurrent
+                              ? "text-slate-800"
+                              : "text-slate-400"
                         }`}
                       >
                         {item.label}
                       </p>
 
                       <p className="mt-0.5 text-xs font-medium text-slate-400">
-                        {item.completed
-                          ? "Completed"
-                          : isCurrent
-                            ? "Current step"
-                            : "Pending"}
+                        {item.rejected
+                          ? "Rejected"
+                          : item.completed
+                            ? "Completed"
+                            : isCurrent
+                              ? "Current step"
+                              : "Pending"}
                       </p>
                     </div>
                   );
@@ -815,14 +986,15 @@ export default function ApplicationDetailsPage() {
               </div>
             </AppCard>
 
-            <AppCard className="p-6">
+            <AppCard className="p-4 sm:p-6">
               <SectionTitle
                 title="Audit Logs & History"
-                subtitle="Workflow history fetched from API."
+                subtitle="Workflow transition history & remarks."
               />
 
               <WorkflowHistory items={historyItems} />
             </AppCard>
+            </div>
           </div>
         </div>
       </div>

@@ -82,9 +82,10 @@ export default function AttendancePage() {
   }, [user]);
 
   const isAdminOrBM = useMemo(() => {
-    if (user?.email && user.email.toLowerCase().includes("admin")) return true;
-    return userRoles.includes("ADMIN");
-  }, [userRoles, user?.email]);
+    return ["ADMIN", "STATE_HEAD", "CLUSTER_MANAGER", "BM"].some((role) =>
+      userRoles.includes(role),
+    );
+  }, [userRoles]);
 
   useEffect(() => {
     if (isAdminOrBM) {

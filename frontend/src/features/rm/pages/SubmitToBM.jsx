@@ -2,8 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { FaCheck } from "react-icons/fa";
 import { HiSparkles } from "react-icons/hi";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 
+import { bmApi } from "../../BM/bmApi.js";
+import { partnerApi } from "../../Partners/partnerapi.js";
 import { rmApi } from "../rmApi.js";
 
 function getLoginDetails() {
@@ -31,26 +33,20 @@ function getUserRole() {
   return String(roles || "").toUpperCase();
 }
 
-// 9-step timeline configuration matching screenshot
 const WORKFLOW_STEPS = [
-  { id: 1, label: "Lead", status: "completed" },
-  { id: 2, label: "Field Verification", status: "completed" },
-  { id: 3, label: "BM Review", status: "completed" },
-  { id: 4, label: "CM Screening", status: "current" },
-  { id: 5, label: "Credit", status: "pending" },
-  { id: 6, label: "Legal & Valuation", status: "pending" },
-  { id: 7, label: "Sanction", status: "pending" },
-  { id: 8, label: "Documentation", status: "pending" },
-  { id: 9, label: "Disbursement", status: "pending" },
+  { id: 1, label: "Lead Created", status: "completed" },
+  { id: 2, label: "Visits & Geo", status: "completed" },
+  { id: 3, label: "KYC & Documents", status: "completed" },
+  { id: 4, label: "BM Review & Partner", status: "current" },
 ];
 
 export default function SubmitToBM() {
   const { applicationId: routeApplicationId } = useParams();
+  const navigate = useNavigate();
 
   const [applicationId, setApplicationId] = useState(routeApplicationId || "");
   const [message, setMessage] = useState("");
-
-  // BM Review Form States
+  const [partnerId, setPartnerId] = useState("");
   const [sourcingQuality, setSourcingQuality] = useState("Good");
   const [geoDecision, setGeoDecision] = useState("Within Policy");
   const [preliminaryEligibility, setPreliminaryEligibility] = useState("Eligible");
@@ -59,40 +55,28 @@ export default function SubmitToBM() {
   const queryClient = useQueryClient();
 
   const role = getUserRole();
-  const isBM = role === "BM";
+  const isBM = ["BM", "CLUSTER_MANAGER", "STATE_HEAD", "ADMIN"].includes(role);
   const isRM = role === "RM";
 
   const pageConfig = useMemo(() => {
     if (isBM) {
       return {
-        title: "Branch Manager Review",
-        subtitle: "Validate sourcing quality, geography, visits and basic eligibility.",
-        buttonText: "Approve to Credit Maker",
-        loadingText: "Submitting to Credit Maker...",
-        successText: "Application submitted to Credit Maker successfully.",
-        // actionName: "SUBMITTED_TO_CM",
+        title: "Branch Manager Review & Partner Dispatch",
+        subtitle: "Verify lead details & documents, then approve to an onboarded partner, query RM, or reject.",
+        buttonText: "Approve & Send to Partner",
+        loadingText: "Sending to Partner...",
+        successText: "Lead approved by BM and sent to partner successfully.",
         allowedStatuses: ["BM_PENDING", "SUBMITTED_TO_BM", "BM_REVIEW"],
-        // mutationFn: (id) => rmApi.submitToCredit(id),
-         mutationFn: (id) =>
-      rmApi.submitToCredit(id, {
-        decision: "RECOMMENDED",
-
-        remarks:
-          remarks.trim() ||
-          "BM approved application and submitted it to Credit Maker.",
-      }),
       };
     }
 
     return {
       title: "Submit Case to Branch Manager",
-      subtitle: "Select an application for final RM quality check.",
+      subtitle: "Select an application for final RM quality check and submission to BM.",
       buttonText: "Submit to BM",
       loadingText: "Submitting to BM...",
       successText: "Application submitted to BM successfully.",
-      actionName: "SUBMITTED_TO_BM",
-      allowedStatuses: ["IMD_COLLECTED"],
-      mutationFn: (id) => rmApi.submitToBm(id),
+      allowedStatuses: ["LEAD_CREATED", "IN_PROGRESS", "BM_QUERY", "IMD_COLLECTED"],
     };
   }, [isBM]);
 
@@ -101,8 +85,24 @@ export default function SubmitToBM() {
     queryFn: () => rmApi.applications({ page: 1, limit: 100 }),
   });
 
+  const partnersQuery = useQuery({
+    queryKey: ["active-partners-list"],
+    queryFn: () => partnerApi.list(),
+    enabled: isBM,
+  });
+
+  const activePartners = useMemo(() => {
+    const raw = partnersQuery.data?.data?.data ?? partnersQuery.data?.data ?? partnersQuery.data ?? [];
+    return Array.isArray(raw)
+      ? raw.filter((p) => String(p.status || "").toUpperCase() === "ACTIVE")
+      : [];
+  }, [partnersQuery.data]);
+
   const selectedId = applicationId || routeApplicationId || "";
-  const applicationList = applications.data?.data ?? [];
+  const applicationList = useMemo(
+    () => applications.data?.data ?? [],
+    [applications.data],
+  );
 
   const filteredApplications = useMemo(() => {
     return applicationList.filter((item) =>
@@ -130,7 +130,6 @@ export default function SubmitToBM() {
   const profileData = profile.data?.data;
   const docsData = documents.data?.data ?? [];
 
-  // Checklist items based on UI screenshot
   const checklistItems = [
     { id: 1, label: "Source and partner attribution verified" },
     { id: 2, label: "Duplicate PAN/mobile reviewed" },
@@ -142,115 +141,80 @@ export default function SubmitToBM() {
     { id: 8, label: "No material negative field finding" },
   ];
 
+  const invalidateAll = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["submit-applications", role] }),
+      queryClient.invalidateQueries({ queryKey: ["rm-applications"] }),
+      queryClient.invalidateQueries({ queryKey: ["rm-application", selectedId] }),
+      queryClient.invalidateQueries({ queryKey: ["customer-profile", selectedId] }),
+      queryClient.invalidateQueries({ queryKey: ["rm-workflow", selectedId] }),
+      queryClient.invalidateQueries({ queryKey: ["rm-dashboard"] }),
+    ]);
+  };
+
   const submit = useMutation({
-    mutationFn: async (id) => {
-      if (!id) throw new Error("Please select application first.");
-      return pageConfig.mutationFn(id);
+    mutationFn: async ({ id, actionType = "APPROVE" }) => {
+      if (!id) throw new Error("Please select an application first.");
+      if (!isBM) {
+        return rmApi.submitToBm(id);
+      }
+
+      if (actionType === "QUERY") {
+        if (!remarks.trim()) throw new Error("Enter remarks before raising a query to RM.");
+        return bmApi.raiseQuery(id, { remarks: remarks.trim() });
+      }
+      if (actionType === "REJECT") {
+        if (!remarks.trim()) throw new Error("Enter rejection remarks before rejecting.");
+        return bmApi.rejectCase(id, { remarks: remarks.trim() });
+      }
+      if (!partnerId) {
+        throw new Error("Please select an onboarded active Partner before approving.");
+      }
+      return bmApi.approveToPartner(id, {
+        partnerId: Number(partnerId),
+        sourcingQuality,
+        geoDecision,
+        preliminaryEligibility,
+        remarks: remarks.trim(),
+      });
     },
-    // onSuccess: async (response) => {
-    //   setMessage(response?.data?.message || pageConfig.successText);
-
-    //   await rmApi
-    //     .recordWorkflowStep(selectedId, {
-    //       action: pageConfig.actionName,
-    //       remarks: remarks || pageConfig.successText,
-    //     })
-    //     .catch(() => undefined);
-
-    //   await Promise.all([
-    //     queryClient.invalidateQueries({ queryKey: ["submit-applications", role] }),
-    //     queryClient.invalidateQueries({ queryKey: ["rm-applications"] }),
-    //     queryClient.invalidateQueries({ queryKey: ["rm-application", selectedId] }),
-    //     queryClient.invalidateQueries({ queryKey: ["customer-profile", selectedId] }),
-    //     queryClient.invalidateQueries({ queryKey: ["rm-workflow", selectedId] }),
-    //     queryClient.invalidateQueries({ queryKey: ["rm-workflow-overview"] }),
-    //     queryClient.invalidateQueries({ queryKey: ["rm-dashboard"] }),
-    //   ]);
-    // },
     onSuccess: async (response) => {
-  setMessage(
-    response?.data?.message ||
-      pageConfig.successText,
-  );
-
-  await Promise.all([
-    queryClient.invalidateQueries({
-      queryKey: [
-        "submit-applications",
-        role,
-      ],
-    }),
-
-    queryClient.invalidateQueries({
-      queryKey: ["rm-applications"],
-    }),
-
-    queryClient.invalidateQueries({
-      queryKey: [
-        "rm-application",
-        selectedId,
-      ],
-    }),
-
-    queryClient.invalidateQueries({
-      queryKey: [
-        "customer-profile",
-        selectedId,
-      ],
-    }),
-
-    queryClient.invalidateQueries({
-      queryKey: [
-        "rm-workflow",
-        selectedId,
-      ],
-    }),
-
-    queryClient.invalidateQueries({
-      queryKey: [
-        "rm-workflow-overview",
-      ],
-    }),
-
-    queryClient.invalidateQueries({
-      queryKey: ["rm-dashboard"],
-    }),
-  ]);
-},
+      setMessage(response?.data?.message || pageConfig.successText);
+      await invalidateAll();
+    },
     onError: (error) => {
       setMessage(
         error?.response?.data?.message ||
           error?.message ||
-          `Unable to perform action.`
+          "Unable to perform action."
       );
     },
   });
 
   if (!isRM && !isBM) {
     return (
-      <div className="min-h-screen bg-[#f8fafc] p-8 text-slate-800">
-        <div className="rounded-2xl border border-rose-100 bg-rose-50 p-5 text-sm font-semibold text-rose-700">
-          This page is only available for RM and BM users. Current role:{" "}
-          {role || "Not found"}
+      <div className="p-6 text-slate-800">
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm font-semibold text-rose-700">
+          This page is only available for RM and BM users. Current role: {role || "Not found"}
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen space-y-6 bg-[#f1f5f9] p-6 text-slate-800 antialiased">
-      {/* Header Banner */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#2176ff] via-[#3b82f6] to-[#06b6d4] p-6 text-white shadow-lg">
+    <div className="space-y-5 pb-10 text-slate-800">
+      {/* Header */}
+      <div className="rounded-2xl bg-[#0f172a] p-5 text-white shadow-sm sm:p-6">
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/20 backdrop-blur-md">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#2563eb]">
               <HiSparkles className="h-5 w-5 text-white" />
             </div>
             <div>
-              <h2 className="text-2xl font-bold tracking-tight">
+              <h2 className="text-lg font-bold tracking-tight sm:text-xl">
                 {pageConfig.title}
               </h2>
-              <p className="mt-1 text-xs font-medium text-blue-100">
+              <p className="mt-1 text-xs text-slate-300">
                 {selectedApplication
                   ? `${selectedApplication.applicationNumber} · ${pageConfig.subtitle}`
                   : pageConfig.subtitle}
@@ -258,14 +222,14 @@ export default function SubmitToBM() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             <select
               value={selectedId}
               onChange={(e) => {
                 setApplicationId(e.target.value);
                 setMessage("");
               }}
-              className="w-56 truncate rounded-xl border border-white/30 bg-white/10 px-3 py-2 text-xs font-medium text-white outline-none backdrop-blur-md"
+              className="h-9 w-full rounded-lg border border-white/20 bg-white/10 px-3 text-xs font-medium text-white outline-none sm:w-60"
             >
               <option value="" className="text-slate-900">
                 Select Application
@@ -277,28 +241,46 @@ export default function SubmitToBM() {
               ))}
             </select>
 
-            <button
-              type="button"
-              className="rounded-xl bg-white/20 px-4 py-2 text-xs font-semibold text-white transition-all hover:bg-white/30"
-            >
-              Raise Query
-            </button>
+            {isBM && (
+              <>
+                <button
+                  type="button"
+                  disabled={!selectedId || submit.isPending}
+                  onClick={() => submit.mutate({ id: Number(selectedId), actionType: "QUERY" })}
+                  className="h-9 rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 text-xs font-semibold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
+                >
+                  Raise Query
+                </button>
 
-            <button
-              type="button"
-              className="rounded-xl bg-white/20 px-4 py-2 text-xs font-semibold text-white transition-all hover:bg-white/30"
-            >
-              Reject
-            </button>
+                <button
+                  type="button"
+                  disabled={!selectedId || submit.isPending}
+                  onClick={() => submit.mutate({ id: Number(selectedId), actionType: "REJECT" })}
+                  className="h-9 rounded-lg border border-rose-400/40 bg-rose-500/20 px-3 text-xs font-semibold text-rose-200 hover:bg-rose-500/30 disabled:opacity-50"
+                >
+                  Reject
+                </button>
+              </>
+            )}
 
             <button
               type="button"
               disabled={!selectedId || submit.isPending}
-              onClick={() => submit.mutate(Number(selectedId))}
-              className="rounded-xl bg-white px-5 py-2 text-xs font-bold text-blue-600 shadow-md transition-all hover:bg-blue-50 disabled:opacity-50"
+              onClick={() => submit.mutate({ id: Number(selectedId), actionType: "APPROVE" })}
+              className="h-9 rounded-lg bg-[#2563eb] px-4 text-xs font-semibold text-white hover:bg-[#1d4ed8] disabled:opacity-50"
             >
               {submit.isPending ? pageConfig.loadingText : pageConfig.buttonText}
             </button>
+
+            {isBM && selectedId && (
+              <button
+                type="button"
+                onClick={() => navigate(`/bmReview/${selectedId}`)}
+                className="h-9 rounded-lg border border-white/20 bg-white/10 px-3 text-xs font-semibold text-white hover:bg-white/20"
+              >
+                Full Review
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -309,42 +291,34 @@ export default function SubmitToBM() {
         </div>
       )}
 
-      {/* Workflow Step Indicator */}
-      <div className="rounded-2xl border border-slate-200/60 bg-white p-6 shadow-sm">
+      {/* Simplified 4-step Workflow Indicator */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
         <div className="flex items-center justify-between gap-2 overflow-x-auto">
           {WORKFLOW_STEPS.map((step) => {
             const isCompleted = step.status === "completed";
             const isCurrent = step.status === "current";
-
             return (
               <div
                 key={step.id}
-                className="flex flex-1 min-w-[90px] flex-col items-center text-center"
+                className="flex min-w-[110px] flex-1 flex-col items-center text-center"
               >
                 <div
-                  className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold transition-all ${
+                  className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
                     isCompleted
                       ? "bg-emerald-500 text-white"
                       : isCurrent
-                      ? "border-2 border-blue-600 bg-blue-50 text-blue-600 ring-4 ring-blue-100"
+                      ? "border-2 border-[#2563eb] bg-blue-50 text-[#2563eb]"
                       : "bg-slate-100 text-slate-400"
                   }`}
                 >
                   {isCompleted ? <FaCheck className="h-3 w-3" /> : step.id}
                 </div>
                 <span
-                  className={`mt-2 text-[11px] font-semibold leading-tight ${
-                    isCurrent
-                      ? "text-blue-600"
-                      : isCompleted
-                      ? "text-slate-800"
-                      : "text-slate-400"
+                  className={`mt-1.5 text-xs font-semibold ${
+                    isCurrent ? "text-[#2563eb]" : isCompleted ? "text-slate-800" : "text-slate-400"
                   }`}
                 >
                   {step.label}
-                </span>
-                <span className="mt-0.5 text-[9px] font-medium text-slate-400 capitalize">
-                  {step.status}
                 </span>
               </div>
             );
@@ -352,49 +326,55 @@ export default function SubmitToBM() {
         </div>
       </div>
 
-      {/* Main Grid: Checklist & Applicant Summary */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Left Column: BM Review Checklist & Controls */}
-        <div className="space-y-6 lg:col-span-2">
-          {/* BM Review Checklist */}
-          <div className="rounded-2xl border border-slate-200/60 bg-white p-6 shadow-sm">
-            <h3 className="border-b border-slate-100 pb-3 text-sm font-bold text-slate-800">
-              BM review checklist
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <div className="space-y-5 lg:col-span-2">
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+            <h3 className="border-b border-slate-100 pb-3 text-sm font-bold text-slate-900">
+              Quality &amp; Readiness Checklist
             </h3>
-
-            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="mt-4 grid grid-cols-1 gap-2.5 md:grid-cols-2">
               {checklistItems.map((item) => (
                 <div
                   key={item.id}
-                  className="flex items-center gap-3 rounded-xl border border-slate-100 bg-slate-50/50 p-3"
+                  className="flex items-center gap-3 rounded-lg border border-slate-100 bg-slate-50/60 p-3"
                 >
-                  <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-indigo-600 text-white">
+                  <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#2563eb] text-white">
                     <FaCheck className="h-2.5 w-2.5" />
                   </div>
-                  <div>
-                    <p className="text-xs font-semibold text-slate-800">
-                      {item.label}
-                    </p>
-                    <p className="text-[10px] text-slate-400">
-                      Checker evidence retained
-                    </p>
-                  </div>
+                  <p className="text-xs font-medium text-slate-800">{item.label}</p>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* Evaluation Form Dropdowns */}
-          <div className="rounded-2xl border border-slate-200/60 bg-white p-6 shadow-sm">
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              {isBM && (
+                <div className="md:col-span-3">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Onboarded Partner (Required when approving)
+                  </label>
+                  <select
+                    value={partnerId}
+                    onChange={(e) => setPartnerId(e.target.value)}
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800 outline-none focus:border-[#2563eb]"
+                  >
+                    <option value="">— Select Active Partner —</option>
+                    {activePartners.map((pt) => (
+                      <option key={pt.id} value={pt.id}>
+                        {pt.name} ({pt.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div>
-                <label className="text-xs font-bold text-slate-700">
-                  Sourcing Quality
-                </label>
+                <label className="text-xs font-semibold text-slate-700">Sourcing Quality</label>
                 <select
                   value={sourcingQuality}
                   onChange={(e) => setSourcingQuality(e.target.value)}
-                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-blue-500"
+                  className="mt-1.5 h-9 w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3 text-xs font-medium text-slate-800 outline-none focus:border-[#2563eb]"
                 >
                   <option value="Good">Good</option>
                   <option value="Average">Average</option>
@@ -403,13 +383,11 @@ export default function SubmitToBM() {
               </div>
 
               <div>
-                <label className="text-xs font-bold text-slate-700">
-                  Geo Decision
-                </label>
+                <label className="text-xs font-semibold text-slate-700">Geo Decision</label>
                 <select
                   value={geoDecision}
                   onChange={(e) => setGeoDecision(e.target.value)}
-                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-blue-500"
+                  className="mt-1.5 h-9 w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3 text-xs font-medium text-slate-800 outline-none focus:border-[#2563eb]"
                 >
                   <option value="Within Policy">Within Policy</option>
                   <option value="Exception Required">Exception Required</option>
@@ -417,13 +395,11 @@ export default function SubmitToBM() {
               </div>
 
               <div>
-                <label className="text-xs font-bold text-slate-700">
-                  Preliminary Eligibility
-                </label>
+                <label className="text-xs font-semibold text-slate-700">Preliminary Eligibility</label>
                 <select
                   value={preliminaryEligibility}
                   onChange={(e) => setPreliminaryEligibility(e.target.value)}
-                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-blue-500"
+                  className="mt-1.5 h-9 w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3 text-xs font-medium text-slate-800 outline-none focus:border-[#2563eb]"
                 >
                   <option value="Eligible">Eligible</option>
                   <option value="Ineligible">Ineligible</option>
@@ -432,73 +408,53 @@ export default function SubmitToBM() {
             </div>
 
             <div className="mt-4">
-              <label className="text-xs font-bold text-slate-700">
-                BM Review Remarks
+              <label className="text-xs font-semibold text-slate-700">
+                {isBM ? "BM Decision Remarks" : "RM Submission Remarks"}
               </label>
               <textarea
                 rows={3}
                 value={remarks}
                 onChange={(e) => setRemarks(e.target.value)}
-                placeholder="Add review remarks..."
-                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-xs text-slate-800 outline-none focus:border-blue-500"
+                placeholder="Add remarks..."
+                className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50/50 p-3 text-xs text-slate-800 outline-none focus:border-[#2563eb]"
               />
             </div>
           </div>
         </div>
 
-        {/* Right Column: Applicant Summary Sidebar & Note */}
-        <div className="space-y-6">
-          <div className="rounded-2xl border border-slate-200/60 bg-white p-6 shadow-sm">
-            <h3 className="border-b border-slate-100 pb-3 text-sm font-bold text-slate-800">
-              Applicant summary
+        <div className="space-y-5">
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+            <h3 className="border-b border-slate-100 pb-3 text-sm font-bold text-slate-900">
+              Applicant Summary
             </h3>
-
-            <div className="mt-4 divide-y divide-slate-100 text-xs font-semibold">
+            <div className="mt-3 divide-y divide-slate-100 text-xs">
               <div className="flex justify-between py-2.5">
-                <span className="text-slate-400">Requested</span>
-                <span className="text-slate-800">
-                  {profileData?.eligibleAmount
-                    ? `₹${Number(profileData.eligibleAmount).toLocaleString("en-IN")}`
-                    : "₹65,00,000"}
+                <span className="text-slate-400">Requested Amount</span>
+                <span className="font-semibold text-slate-900">
+                  {selectedApplication?.requestedAmount
+                    ? `₹${Number(selectedApplication.requestedAmount).toLocaleString("en-IN")}`
+                    : "—"}
                 </span>
               </div>
-
               <div className="flex justify-between py-2.5">
-                <span className="text-slate-400">Income</span>
-                <span className="text-slate-800">₹1,85,000</span>
+                <span className="text-slate-400">Monthly Income</span>
+                <span className="font-semibold text-slate-900">
+                  {profileData?.monthlyIncome
+                    ? `₹${Number(profileData.monthlyIncome).toLocaleString("en-IN")}`
+                    : "—"}
+                </span>
               </div>
-
               <div className="flex justify-between py-2.5">
                 <span className="text-slate-400">FOIR</span>
-                <span className="text-slate-800">
-                  {profileData?.foir ? `${profileData.foir}%` : "22.70%"}
+                <span className="font-semibold text-slate-900">
+                  {profileData?.foir ? `${profileData.foir}%` : "—"}
                 </span>
               </div>
-
               <div className="flex justify-between py-2.5">
-                <span className="text-slate-400">Indicative LTV</span>
-                <span className="text-slate-800">61.90%</span>
-              </div>
-
-              <div className="flex justify-between py-2.5">
-                <span className="text-slate-400">Distance</span>
-                <span className="text-slate-800">18 KM</span>
-              </div>
-
-              <div className="flex justify-between py-2.5">
-                <span className="text-slate-400">Documents</span>
-                <span className="text-slate-800">
-                  {docsData.length ? `${docsData.length}/16` : "5/16"}
-                </span>
+                <span className="text-slate-400">Documents Uploaded</span>
+                <span className="font-semibold text-slate-900">{docsData.length}</span>
               </div>
             </div>
-          </div>
-
-          {/* Responsibility Banner Note */}
-          <div className="rounded-2xl border border-amber-200/70 bg-amber-50/80 p-4 text-xs text-amber-900 shadow-sm">
-            <p className="font-medium leading-relaxed">
-              <span className="font-bold">BM</span> is responsible for source quality and exceptions, not final underwriting.
-            </p>
           </div>
         </div>
       </div>
