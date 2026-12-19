@@ -193,16 +193,16 @@ export class AttendanceService {
   }
 
   /**
-   * Daily Cron at 10:00 PM (22:00 IST):
-   * Auto-ends open work sessions for users who forgot to click "End Work".
+   * Daily Cron at 11:55 PM (23:55 IST):
+   * Auto-ends open work sessions for users who forgot to click "End Work" before midnight.
    */
-  @Cron("0 0 22 * * *", {
-    name: "auto-end-attendance-10pm",
+  @Cron("0 55 23 * * *", {
+    name: "auto-end-attendance-nightly",
     timeZone: "Asia/Kolkata",
   })
   async handleAutoEndWorkCron() {
     this.logger.log(
-      "⏰ Running daily 10:00 PM IST Auto-End Attendance Cron...",
+      "⏰ Running daily 11:55 PM IST Auto-End Attendance Cron...",
     );
     try {
       const result = await this.autoEndForgottenSessions();
@@ -233,8 +233,8 @@ export class AttendanceService {
     }
 
     const targetDateStr = record.date || this.getTodayDateString();
-    // Set auto-end time to 10:00 PM (22:00:00) IST on that session's date
-    const autoEndTime = new Date(`${targetDateStr}T22:00:00+05:30`);
+    // Set auto-end time to 11:55 PM (23:55:00) IST on that session's date
+    const autoEndTime = new Date(`${targetDateStr}T23:55:00+05:30`);
 
     const startMillis = record.startTime
       ? new Date(record.startTime).getTime()
@@ -263,7 +263,7 @@ export class AttendanceService {
     record.endTime = autoEndTime;
     record.endLocation = endLoc
       ? `${endLoc} (Auto Ended)`
-      : "Office Workspace (Auto Ended at 10 PM)";
+      : "Office Workspace (Auto Ended at 11:55 PM)";
 
     if (endLat !== null) record.endLatitude = endLat;
     if (endLng !== null) record.endLongitude = endLng;
@@ -333,9 +333,9 @@ export class AttendanceService {
   async getTodayStatus(userId: number) {
     const lockState = await this.checkAndEnforceMissedPunchOutLock(userId);
     const todayStr = this.getTodayDateString();
-    let record = await this.attendanceRepo.findOne({
+    const todayRecords = await this.attendanceRepo.find({
       where: { userId, date: todayStr },
-      order: { id: "DESC" },
+      order: { id: "ASC" },
     });
 
     const now = new Date();
@@ -346,84 +346,116 @@ export class AttendanceService {
     }).format(now);
     const currentHour = parseInt(istHourStr, 10);
     const isAfter8AM = currentHour >= 8;
-    const isPast10PM = currentHour >= 22;
 
-    // Auto-close lazily if still IN_PROGRESS and past 10:00 PM
-    if (record && record.status === "IN_PROGRESS" && isPast10PM) {
-      record = await this.autoCloseSingleRecord(record);
-    }
+    const formatRecord = (rec: LapAttendance) => ({
+      id: rec.id,
+      date: rec.date,
+      startTime: rec.startTime,
+      startLocation:
+        this.cleanLocationName(rec.startLocation) || "Office Workspace",
+      startLatitude: rec.startLatitude,
+      startLongitude: rec.startLongitude,
+      currentLatitude: rec.currentLatitude,
+      currentLongitude: rec.currentLongitude,
+      currentLocation:
+        this.cleanLocationName(rec.currentLocation) || "Office Workspace",
+      lastTrackedAt: rec.lastTrackedAt,
+      endTime: rec.endTime,
+      endLocation: rec.endTime
+        ? this.cleanLocationName(rec.endLocation) || "Office Workspace"
+        : null,
+      endLatitude: rec.endTime ? rec.endLatitude : null,
+      endLongitude: rec.endTime ? rec.endLongitude : null,
+      totalHours: rec.totalHours,
+      totalMinutes: rec.totalMinutes,
+      totalDistanceKm: rec.totalDistanceKm,
+      status: rec.status,
+      createdAt: rec.createdAt,
+    });
 
-    if (!record) {
-      return {
-        isWorkStarted: false,
-        isWorkEnded: false,
-        isLoginLocked: Boolean(lockState.locked),
-        lockState,
-        date: todayStr,
-        serverTime: now.toISOString(),
-        isAfter8AM,
-        record: null,
-      };
-    }
+    const activeRecord =
+      [...todayRecords]
+        .reverse()
+        .find((r) => r.status === "IN_PROGRESS" && !r.endTime) ?? null;
 
-    const isWorkStarted = Boolean(record.startTime);
-    const isWorkEnded =
-      Boolean(record.endTime) ||
-      record.status === "COMPLETED" ||
-      record.status === "AUTO_END_WORK" ||
-      record.status === "auto_end_work" ||
-      record.status === "AUTO_ENDED" ||
-      record.status === "END_WORK_HOUR";
+    const latestRecord =
+      todayRecords.length > 0 ? todayRecords[todayRecords.length - 1] : null;
+
+    const todayTotalMinutes = todayRecords.reduce((sum, rec) => {
+      if (typeof rec.totalMinutes === "number" && rec.totalMinutes > 0) {
+        return sum + rec.totalMinutes;
+      }
+      if (rec.status === "IN_PROGRESS" && rec.startTime) {
+        const diff = Math.max(
+          0,
+          Math.round((now.getTime() - new Date(rec.startTime).getTime()) / 60000),
+        );
+        return sum + diff;
+      }
+      return sum;
+    }, 0);
+
+    const todayTotalDistanceKm = Number(
+      todayRecords
+        .reduce((sum, rec) => sum + (Number(rec.totalDistanceKm) || 0), 0)
+        .toFixed(2),
+    );
+
+    const todaySummary = {
+      sessionCount: todayRecords.length,
+      completedSessionCount: todayRecords.filter(
+        (r) => r.status !== "IN_PROGRESS" || Boolean(r.endTime),
+      ).length,
+      totalMinutes: todayTotalMinutes,
+      totalHours: this.formatDuration(todayTotalMinutes),
+      totalDistanceKm: todayTotalDistanceKm,
+    };
+
+    const displayRecord = activeRecord ?? latestRecord;
 
     return {
-      isWorkStarted,
-      isWorkEnded,
+      isWorkStarted: Boolean(activeRecord),
+      isWorkEnded: false,
+      hasCompletedSessionsToday: todaySummary.completedSessionCount > 0,
       isLoginLocked: Boolean(lockState.locked),
       lockState,
       date: todayStr,
       serverTime: now.toISOString(),
       isAfter8AM,
-      record: {
-        id: record.id,
-        date: record.date,
-        startTime: record.startTime,
-        startLocation:
-          this.cleanLocationName(record.startLocation) || "Office Workspace",
-        startLatitude: record.startLatitude,
-        startLongitude: record.startLongitude,
-        currentLatitude: record.currentLatitude,
-        currentLongitude: record.currentLongitude,
-        currentLocation:
-          this.cleanLocationName(record.currentLocation) || "Office Workspace",
-        lastTrackedAt: record.lastTrackedAt,
-        endTime: record.endTime,
-        endLocation: record.endTime
-          ? this.cleanLocationName(record.endLocation) || "Office Workspace"
-          : null,
-        endLatitude: record.endTime ? record.endLatitude : null,
-        endLongitude: record.endTime ? record.endLongitude : null,
-        totalHours: record.totalHours,
-        totalMinutes: record.totalMinutes,
-        totalDistanceKm: record.totalDistanceKm,
-        status: record.status,
-        createdAt: record.createdAt,
-      },
+      todaySummary,
+      todaySessions: todayRecords.map(formatRecord),
+      record: displayRecord ? formatRecord(displayRecord) : null,
     };
   }
 
   async startWork(userId: number, dto: StartWorkDto) {
+    const lockState = await this.checkAndEnforceMissedPunchOutLock(userId);
+    if (lockState.locked) {
+      throw new ForbiddenException({
+        errorCode: "ACCOUNT_LOCKED_MISSED_PUNCH_OUT",
+        message:
+          lockState.lockedReason ||
+          "Your account is locked due to a previous missed punch-out. Please request approval from your manager.",
+        data: lockState,
+      });
+    }
+
     const todayStr = this.getTodayDateString();
-    const existing = await this.attendanceRepo.findOne({
-      where: { userId, date: todayStr },
+    const activeExisting = await this.attendanceRepo.findOne({
+      where: { userId, date: todayStr, status: "IN_PROGRESS" },
       order: { id: "DESC" },
     });
 
-    if (existing && existing.startTime) {
+    if (activeExisting && !activeExisting.endTime) {
       return {
-        message: "Work already started for today",
-        data: existing,
+        message: "Work session already active",
+        data: activeExisting,
       };
     }
+
+    const priorCount = await this.attendanceRepo.count({
+      where: { userId, date: todayStr },
+    });
 
     const now = new Date();
     const lat =
@@ -493,7 +525,10 @@ export class AttendanceService {
     }
 
     return {
-      message: "Work started successfully",
+      message:
+        priorCount > 0
+          ? `Session #${priorCount + 1} started successfully`
+          : "Work started successfully",
       data: saved,
     };
   }
@@ -630,36 +665,19 @@ export class AttendanceService {
   async endWork(userId: number, dto: EndWorkDto) {
     const todayStr = this.getTodayDateString();
 
-    let record = await this.attendanceRepo.findOne({
-      where: { userId, date: todayStr, status: "IN_PROGRESS" },
-      order: { id: "DESC" },
-    });
-
-    if (!record) {
-      record = await this.attendanceRepo.findOne({
-        where: { userId, date: todayStr },
-        order: { id: "DESC" },
-      });
-    }
+    const record = await this.attendanceRepo
+      .createQueryBuilder("att")
+      .where("att.userId = :userId", { userId })
+      .andWhere("att.date = :todayStr", { todayStr })
+      .andWhere("att.status = :status", { status: "IN_PROGRESS" })
+      .andWhere("att.endTime IS NULL")
+      .orderBy("att.id", "DESC")
+      .getOne();
 
     if (!record) {
       throw new NotFoundException(
-        "No active work attendance record found for today.",
+        "No active work session found to punch out.",
       );
-    }
-
-    if (
-      (record.status === "COMPLETED" ||
-        record.status === "AUTO_END_WORK" ||
-        record.status === "auto_end_work" ||
-        record.status === "AUTO_ENDED" ||
-        record.status === "END_WORK_HOUR") &&
-      record.endTime
-    ) {
-      return {
-        message: "Work was already completed or auto-ended today",
-        data: record,
-      };
     }
 
     const now = new Date();
@@ -1570,25 +1588,18 @@ export class AttendanceService {
 
   async hasActivePunchInToday(userId: number) {
     const todayStr = this.getTodayDateString();
-    const record = await this.attendanceRepo.findOne({
-      where: { userId: Number(userId), date: todayStr },
-      order: { id: "DESC" },
-    });
+    const activeRecord = await this.attendanceRepo
+      .createQueryBuilder("att")
+      .where("att.userId = :userId", { userId: Number(userId) })
+      .andWhere("att.date = :todayStr", { todayStr })
+      .andWhere("att.status = :status", { status: "IN_PROGRESS" })
+      .andWhere("att.endTime IS NULL")
+      .orderBy("att.id", "DESC")
+      .getOne();
 
-    if (!record || !record.startTime) {
-      return { punchedIn: false, ended: false };
-    }
-
-    const ended =
-      Boolean(record.endTime) ||
-      [
-        "COMPLETED",
-        "AUTO_END_WORK",
-        "auto_end_work",
-        "AUTO_ENDED",
-        "END_WORK_HOUR",
-      ].includes(record.status);
-
-    return { punchedIn: true, ended };
+    return {
+      punchedIn: Boolean(activeRecord),
+      ended: false,
+    };
   }
 }

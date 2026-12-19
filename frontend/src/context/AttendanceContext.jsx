@@ -42,6 +42,14 @@ export function AttendanceProvider({ children }) {
   const [isWorkStarted, setIsWorkStarted] = useState(false);
   const [isWorkEnded, setIsWorkEnded] = useState(false);
   const [attendanceRecord, setAttendanceRecord] = useState(null);
+  const [todaySummary, setTodaySummary] = useState({
+    sessionCount: 0,
+    completedSessionCount: 0,
+    totalMinutes: 0,
+    totalHours: "0m",
+    totalDistanceKm: 0,
+  });
+  const [todaySessions, setTodaySessions] = useState([]);
   const [showStartModal, setShowStartModal] = useState(false);
   const [showEndModal, setShowEndModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -83,19 +91,29 @@ export function AttendanceProvider({ children }) {
 
       const started = Boolean(data?.isWorkStarted);
       const ended = Boolean(data?.isWorkEnded);
+      const summary = data?.todaySummary || {
+        sessionCount: 0,
+        completedSessionCount: 0,
+        totalMinutes: 0,
+        totalHours: "0m",
+        totalDistanceKm: 0,
+      };
+      const sessions = Array.isArray(data?.todaySessions) ? data.todaySessions : [];
 
       setIsWorkStarted(started);
       setIsWorkEnded(ended);
       setAttendanceRecord(data?.record || null);
+      setTodaySummary(summary);
+      setTodaySessions(sessions);
 
       const todayStr = getTodayStr();
       const dismissedKey = `lap_attendance_dismissed_${todayStr}_${user.id}`;
       const isDismissed = sessionStorage.getItem(dismissedKey) === "true";
 
-      // Auto-open popup on login if user has not started work today (mandatory for RM)
-      if (!started && (isRmUser || !isDismissed)) {
+      // Auto-open popup on login only if user hasn't punched in at all yet today
+      if (!started && summary.sessionCount === 0 && (isRmUser || !isDismissed)) {
         setShowStartModal(true);
-      } else {
+      } else if (started) {
         setShowStartModal(false);
       }
     } catch (error) {
@@ -128,6 +146,14 @@ export function AttendanceProvider({ children }) {
       setIsWorkStarted(false);
       setIsWorkEnded(false);
       setAttendanceRecord(null);
+      setTodaySummary({
+        sessionCount: 0,
+        completedSessionCount: 0,
+        totalMinutes: 0,
+        totalHours: "0m",
+        totalDistanceKm: 0,
+      });
+      setTodaySessions([]);
       setShowStartModal(false);
       setShowEndModal(false);
     }
@@ -434,6 +460,7 @@ export function AttendanceProvider({ children }) {
       setIsWorkEnded(false);
       setAttendanceRecord(savedData);
       setShowStartModal(false);
+      await fetchStatus();
       return { success: true, data: savedData };
     } catch (error) {
       console.error("Failed to start work:", error);
@@ -455,8 +482,10 @@ export function AttendanceProvider({ children }) {
       const res = await attendanceApi.endWork(locationPayload);
       const updatedData = res?.data?.data || res?.data || res;
 
-      setIsWorkEnded(true);
+      setIsWorkStarted(false);
+      setIsWorkEnded(false);
       setAttendanceRecord(updatedData);
+      await fetchStatus();
       return { success: true, data: updatedData };
     } catch (error) {
       console.error("Failed to end work:", error);
@@ -479,6 +508,8 @@ export function AttendanceProvider({ children }) {
       isRmUser,
       canPerformWork: !isRmUser || (isWorkStarted && !isWorkEnded),
       attendanceRecord,
+      todaySummary,
+      todaySessions,
       currentCoords,
       statusLoading,
       isSubmitting,
@@ -499,6 +530,8 @@ export function AttendanceProvider({ children }) {
       isWorkEnded,
       isRmUser,
       attendanceRecord,
+      todaySummary,
+      todaySessions,
       currentCoords,
       statusLoading,
       isSubmitting,
