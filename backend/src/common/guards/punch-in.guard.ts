@@ -55,14 +55,7 @@ export class PunchInGuard implements CanActivate {
     if (!status.punchedIn) {
       throw new ForbiddenException({
         errorCode: 'PUNCH_IN_REQUIRED',
-        message: 'Please punch in (Start Work) before starting any RM work.',
-      });
-    }
-
-    if (status.ended) {
-      throw new ForbiddenException({
-        errorCode: 'WORK_DAY_ENDED',
-        message: 'Your work day has ended. You cannot perform RM actions until tomorrow.',
+        message: 'Please punch in (Start Work) before performing RM actions.',
       });
     }
 

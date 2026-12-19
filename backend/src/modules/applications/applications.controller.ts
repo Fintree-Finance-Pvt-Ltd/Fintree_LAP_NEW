@@ -1,5 +1,8 @@
-import { Body, Controller, Delete, Get, Param, Headers, ParseIntPipe, Patch, Post, Put, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Headers, ParseIntPipe, Patch, Post, Put, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { existsSync, mkdirSync } from 'fs';
+import { diskStorage } from 'multer';
+import { extname, resolve } from 'path';
 import { PERMISSIONS } from '../../common/constants/permissions.constant';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Permissions } from '../../common/decorators/permissions.decorator';
@@ -12,6 +15,11 @@ import { ApplicationsService } from './applications.service';
 import { ReassignLeadsDto } from './dto/reassign-leads.dto';
 import { LapPaymentsService } from './lap-payments.service';
 import { Public } from 'src/common/decorators/public.decorator';
+
+const leadPhotoDirectory = resolve(process.cwd(), 'uploads', 'lead-photos');
+if (!existsSync(leadPhotoDirectory)) {
+  mkdirSync(leadPhotoDirectory, { recursive: true });
+}
 @Controller('applications')
 export class ApplicationsController {
   constructor(private readonly service: ApplicationsService,
@@ -123,6 +131,47 @@ export class ApplicationsController {
   @Get(':applicationId/visits') @Permissions(PERMISSIONS.APPLICATION_READ)
   listVisits(@Param('applicationId', ParseIntPipe) id: number, @CurrentUser() user: Actor) {
     return this.service.listVisits(id, user);
+  }
+
+  @Post(':applicationId/rm-customer-photo')
+  @RequirePunchIn()
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: leadPhotoDirectory,
+        filename: (req, file, callback) => {
+          const ext = (extname(file.originalname) || '.jpg').toLowerCase();
+          const appId = req?.params?.applicationId || 'app';
+          callback(null, `rm-lead-${appId}-${Date.now()}${ext}`);
+        },
+      }),
+      limits: { fileSize: 8 * 1024 * 1024 },
+      fileFilter: (_req, file, callback) => {
+        if (!/^image\/(jpeg|jpg|png|webp)$/i.test(file.mimetype)) {
+          return callback(
+            new BadRequestException('Only JPG, PNG, or WEBP photos are allowed.'),
+            false,
+          );
+        }
+        callback(null, true);
+      },
+    }),
+  )
+  uploadRmWithCustomerPhoto(
+    @Param('applicationId', ParseIntPipe) id: number,
+    @UploadedFile() file: Express.Multer.File,
+    @Body() body: { latitude?: string; longitude?: string },
+    @CurrentUser() user: Actor,
+  ) {
+    if (!file) {
+      throw new BadRequestException('RM with lead person photo file is required.');
+    }
+    return this.service.uploadRmWithCustomerPhoto(
+      id,
+      `uploads/lead-photos/${file.filename}`,
+      body,
+      user,
+    );
   }
 
   @Post(':applicationId/documents')

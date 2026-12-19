@@ -14,6 +14,7 @@ import {
   FaTimes,
 } from "react-icons/fa";
 import { useNavigate, useParams } from "react-router-dom";
+import VoiceNoteButton from "../../../components/common/VoiceNoteButton.jsx";
 import { useAuth } from "../../../hooks/useAuth.js";
 import { rmApi } from "../rmApi.js";
 import {
@@ -559,9 +560,20 @@ function CustomerResidenceCard({ form, selectedFiles, uploadedDocuments, disable
           <option value="Negative">Negative</option>
         </select>
       </FormField>
-      <FormField label="Remarks" required>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-xs font-semibold text-slate-700">
+            Remarks <span className="text-rose-500">*</span>
+          </label>
+          <VoiceNoteButton
+            disabled={disabled || isSavedLocked}
+            onTranscript={(text) =>
+              onChange("remarks", form.remarks ? `${form.remarks.trim()} ${text}` : text)
+            }
+          />
+        </div>
         <textarea rows={2} value={form.remarks} disabled={disabled || isSavedLocked} onChange={e => onChange("remarks", e.target.value)} className={textareaClass} />
-      </FormField>
+      </div>
 
       <PhotoUpload block={VISIT_BLOCKS.CUSTOMER_RESIDENCE} title="Residence Photos" description="Frontage, internal setup" selectedFiles={selectedFiles} uploadedDocuments={uploadedDocuments} disabled={disabled || isSavedLocked} onFilesChange={onFilesChange} onDeleteDocument={onDeleteDocument} deletingDocumentId={deletingDocumentId} blockLabel="Residence" allowExtraFiles={allowExtraPhotos} />
       <VisitSaveButton label="Save Customer Visit" updateLabel="Update Customer Visit" disabled={disabled} isSaving={isSaving} onSave={onSave} saved={saved} savedLocked={isSavedLocked} />
@@ -615,9 +627,20 @@ function BusinessOfficeCard({ form, selectedFiles, uploadedDocuments, disabled, 
           <option value="Negative">Negative</option>
         </select>
       </FormField>
-      <FormField label="Remarks" required>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-xs font-semibold text-slate-700">
+            Remarks <span className="text-rose-500">*</span>
+          </label>
+          <VoiceNoteButton
+            disabled={disabled || isSavedLocked}
+            onTranscript={(text) =>
+              onChange("remarks", form.remarks ? `${form.remarks.trim()} ${text}` : text)
+            }
+          />
+        </div>
         <textarea rows={2} value={form.remarks} disabled={disabled || isSavedLocked} onChange={e => onChange("remarks", e.target.value)} className={textareaClass} />
-      </FormField>
+      </div>
 
       <PhotoUpload block={VISIT_BLOCKS.BUSINESS_OFFICE} title="Business Photos" description="Office signage, interior workspace" selectedFiles={selectedFiles} uploadedDocuments={uploadedDocuments} disabled={disabled || isSavedLocked} onFilesChange={onFilesChange} onDeleteDocument={onDeleteDocument} deletingDocumentId={deletingDocumentId} blockLabel="Business" allowExtraFiles={allowExtraPhotos} />
       <VisitSaveButton label="Save Business Visit" updateLabel="Update Business Visit" disabled={disabled} isSaving={isSaving} onSave={onSave} saved={saved} savedLocked={isSavedLocked} />
@@ -680,9 +703,20 @@ function PropertyVisitCard({ block, form, propertyCategory, selectedFiles, uploa
           <option value="Negative">Negative</option>
         </select>
       </FormField>
-      <FormField label="Remarks" required>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-xs font-semibold text-slate-700">
+            Remarks <span className="text-rose-500">*</span>
+          </label>
+          <VoiceNoteButton
+            disabled={disabled || isSavedLocked}
+            onTranscript={(text) =>
+              onChange("remarks", form.remarks ? `${form.remarks.trim()} ${text}` : text)
+            }
+          />
+        </div>
         <textarea rows={2} value={form.remarks} disabled={disabled || isSavedLocked} onChange={e => onChange("remarks", e.target.value)} className={textareaClass} />
-      </FormField>
+      </div>
 
       <PhotoUpload block={block} title="Collateral Assets Photos" description={config.photoText} selectedFiles={selectedFiles} uploadedDocuments={uploadedDocuments} disabled={disabled || isSavedLocked} onFilesChange={onFilesChange} onDeleteDocument={onDeleteDocument} deletingDocumentId={deletingDocumentId} blockLabel="Property" allowExtraFiles={allowExtraPhotos} />
       <VisitSaveButton label="Save Property Visit" updateLabel="Update Property Visit" disabled={disabled} isSaving={isSaving} onSave={onSave} saved={saved} savedLocked={isSavedLocked} />

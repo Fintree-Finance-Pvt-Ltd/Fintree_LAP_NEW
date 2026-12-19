@@ -793,7 +793,47 @@ const PartnersManagement = () => {
               PARTNERS TABLE
           ============================================ */}
 
-                    <div className="overflow-x-auto">
+                    {/* Mobile Partners Card View */}
+                    <div className="divide-y divide-slate-200 md:hidden">
+                        {loading ? (
+                            <div className="px-4 py-12 text-center text-sm font-bold text-slate-500">
+                                Loading partners...
+                            </div>
+                        ) : filteredPartners.length === 0 ? (
+                            <div className="px-4 py-12 text-center text-sm text-slate-500">
+                                {hasActiveFilters
+                                    ? "No partner matches the selected filters."
+                                    : "Add your first partner to get started."}
+                            </div>
+                        ) : (
+                            filteredPartners.map((partner) => (
+                                <div key={`partner-m-${partner.id}`} className="flex items-center justify-between gap-3 p-4">
+                                    <div className="min-w-0 space-y-1">
+                                        <p className="truncate font-bold text-slate-900">
+                                            {partner.name || "-"}
+                                        </p>
+                                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                                            <span className="font-semibold">{partner.code || "-"}</span>
+                                            <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-700">
+                                                {partner.lanPrefix || "-"}
+                                            </span>
+                                            <StatusBadge status={partner.status} />
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => openEditModal(partner)}
+                                        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-bold text-[#173c70] hover:bg-blue-100"
+                                    >
+                                        <FaEdit size={12} />
+                                        Edit
+                                    </button>
+                                </div>
+                            ))
+                        )}
+                    </div>
+
+                    <div className="hidden overflow-x-auto md:block">
                         <table className="w-full min-w-[900px] border-collapse">
                             <thead>
                                 <tr className="border-b border-blue-200 bg-blue-50/70">

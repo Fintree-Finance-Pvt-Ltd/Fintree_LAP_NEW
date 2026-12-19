@@ -127,6 +127,25 @@ export class Application {
   @Column({ name: "partner_remarks", type: "text", nullable: true })
   partnerRemarks?: string | null;
 
+  @Column({
+    name: "partner_outcome",
+    type: "varchar",
+    length: 30,
+    nullable: true,
+  })
+  partnerOutcome?: string | null;
+
+  @Column({ name: "partner_outcome_notes", type: "text", nullable: true })
+  partnerOutcomeNotes?: string | null;
+
+  @Column({
+    name: "partner_outcome_updated_at",
+    type: "datetime",
+    precision: 6,
+    nullable: true,
+  })
+  partnerOutcomeUpdatedAt?: Date | null;
+
   @Column({ name: "bm_remarks", type: "text", nullable: true })
   bmRemarks?: string | null;
 
@@ -145,6 +164,40 @@ export class Application {
     nullable: true,
   })
   bmDecidedBy?: number | null;
+
+  @Column({
+    name: "rm_with_customer_photo_url",
+    type: "varchar",
+    length: 500,
+    nullable: true,
+  })
+  rmWithCustomerPhotoUrl?: string | null;
+
+  @Column({
+    name: "rm_with_customer_photo_at",
+    type: "datetime",
+    precision: 6,
+    nullable: true,
+  })
+  rmWithCustomerPhotoAt?: Date | null;
+
+  @Column({
+    name: "rm_with_customer_lat",
+    type: "decimal",
+    precision: 10,
+    scale: 7,
+    nullable: true,
+  })
+  rmWithCustomerLat?: string | null;
+
+  @Column({
+    name: "rm_with_customer_lng",
+    type: "decimal",
+    precision: 10,
+    scale: 7,
+    nullable: true,
+  })
+  rmWithCustomerLng?: string | null;
 
   @VersionColumn()
   version: number;

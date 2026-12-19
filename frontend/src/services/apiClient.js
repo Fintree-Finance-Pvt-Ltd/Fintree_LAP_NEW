@@ -203,18 +203,26 @@ apiClient.interceptors.response.use(
       }
     }
 
+    const isCanceled =
+      axios.isCancel(error) ||
+      error?.code === "ERR_CANCELED" ||
+      error?.name === "CanceledError";
+
     const responseData = error?.response?.data;
     const message = getResponseMessage(
       responseData,
       error?.message || "Request failed",
     );
 
-    if (isPostRequest(originalRequest) && !originalRequest?.skipToast) {
+    if (!isCanceled && isPostRequest(originalRequest) && !originalRequest?.skipToast) {
       toast.error(message);
     }
 
     return Promise.reject({
       success: false,
+      isCanceled,
+      name: error?.name,
+      code: error?.code,
       status,
       errorCode: responseData?.errorCode,
       data: responseData?.data ?? null,

@@ -1,3 +1,7 @@
+import { useState } from "react";
+import { Camera, CheckCircle2, Eye, X } from "lucide-react";
+import CameraSelfieCapture from "../../../../../components/common/CameraSelfieCapture.jsx";
+import { getDocumentUrl } from "../../../../../utils/fileUrl.js";
 import { Section, Field, PhoneField, Select, getStepIcon } from "../ui/CreateLeadUI.jsx";
 
 export default function Step1BasicInfo({
@@ -11,7 +15,14 @@ export default function Step1BasicInfo({
   customerPhotoFile,
   handleCustomerPhotoChange,
   uploadCustomerPhotoMutation,
+  rmWithCustomerPhotoUrl = "",
+  rmWithCustomerPhotoAt = null,
+  uploadRmCustomerPhotoMutation,
 }) {
+  const [showRmSelfieModal, setShowRmSelfieModal] = useState(false);
+  const rmCustomerPhotoSrc = rmWithCustomerPhotoUrl
+    ? getDocumentUrl(rmWithCustomerPhotoUrl)
+    : "";
   const productOptions = [...myProducts];
   if (
     existingProduct?.id &&
@@ -340,7 +351,102 @@ export default function Step1BasicInfo({
             </span>
           </div>
         )}
+
+        {/* RM / BM Photo with Lead Person (Anti-Proxy Field Check) */}
+        <div className="col-span-full rounded-2xl border border-indigo-200 bg-indigo-50/40 p-3.5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 mt-1">
+          <div className="flex items-center gap-3 min-w-0">
+            {rmCustomerPhotoSrc ? (
+              <img
+                src={rmCustomerPhotoSrc}
+                alt="RM with Lead Person"
+                className="h-12 w-12 shrink-0 rounded-xl border border-indigo-200 object-cover"
+              />
+            ) : (
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-indigo-200 bg-white text-indigo-600">
+                <Camera className="h-5 w-5" />
+              </div>
+            )}
+
+            <div className="flex flex-col gap-1 min-w-0">
+              <h4 className="text-xs font-bold text-slate-900">
+                RM / BM Photo with Lead Person
+              </h4>
+              <p className="text-[11px] text-slate-500">
+                Field verification photo of you with the customer for Admin/BM anti-proxy check.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {rmCustomerPhotoSrc ? (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 border border-emerald-200">
+                    <CheckCircle2 className="h-3 w-3" />
+                    Captured
+                    {rmWithCustomerPhotoAt
+                      ? ` · ${new Date(rmWithCustomerPhotoAt).toLocaleDateString("en-IN")}`
+                      : ""}
+                  </span>
+                ) : (
+                  <span className="inline-flex rounded-md bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 border border-amber-200">
+                    Not Captured Yet
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            {rmCustomerPhotoSrc && (
+              <button
+                type="button"
+                onClick={() =>
+                  window.open(rmCustomerPhotoSrc, "_blank", "noopener,noreferrer")
+                }
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Eye className="h-3.5 w-3.5" /> View
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowRmSelfieModal(true)}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-indigo-700"
+            >
+              <Camera className="h-3.5 w-3.5" />
+              {rmCustomerPhotoSrc ? "Retake Photo" : "Capture with Customer"}
+            </button>
+          </div>
+        </div>
       </Section>
+
+      {showRmSelfieModal && (
+        <div className="fixed inset-0 z-[130] flex items-end justify-center bg-slate-950/70 p-3 backdrop-blur-sm sm:items-center sm:p-4">
+          <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6">
+            <div className="mb-2 flex justify-end">
+              <button
+                type="button"
+                aria-label="Close camera"
+                onClick={() => setShowRmSelfieModal(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <CameraSelfieCapture
+              title="RM / BM Photo with Lead Person"
+              subtitle="Frame both yourself and the applicant clearly together."
+              initialFacingMode="environment"
+              allowCameraSwitch={true}
+              confirmLabel="Save Verification Photo"
+              busy={Boolean(uploadRmCustomerPhotoMutation?.isPending)}
+              onCancel={() => setShowRmSelfieModal(false)}
+              onConfirmFile={async (file) => {
+                if (!uploadRmCustomerPhotoMutation) return;
+                await uploadRmCustomerPhotoMutation.mutateAsync(file);
+                setShowRmSelfieModal(false);
+              }}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

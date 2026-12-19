@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  Trophy,
   Users,
 } from "lucide-react";
 import { reportsApi } from "../../reports/reportsApi.js";
@@ -33,9 +34,11 @@ import {
   HubSpokeTab,
   TeamAccessTab,
 } from "../../reports/components/ExtendedReportTabs.jsx";
+import { ScorecardLeaderboardTab } from "../../reports/components/ScorecardLeaderboardTab.jsx";
 
 const REPORT_TABS = [
   { id: "rm_cases", label: "RM Cases & Logins", icon: Briefcase },
+  { id: "scorecard", label: "Scorecard & Leaderboard", icon: Trophy },
   { id: "user_work", label: "User Work & Attendance", icon: Users },
   { id: "locks_unlocks", label: "Account Locks & Unlocks", icon: Lock },
   { id: "bm_partner", label: "BM & Partner Routing", icon: Building2 },
@@ -70,6 +73,9 @@ export default function MISReports() {
 
   const [caseStatusFilter, setCaseStatusFilter] = useState("ALL");
   const [lockStatusFilter, setLockStatusFilter] = useState("ALL");
+  const [scorecardMonth, setScorecardMonth] = useState(() =>
+    defaultTo.slice(0, 7),
+  );
 
   const [appliedFilters, setAppliedFilters] = useState({
     fromDate: defaultFrom,
@@ -123,7 +129,7 @@ export default function MISReports() {
   );
 
   const fetchActiveTab = useCallback(
-    async (tabId, filters, currentPage, statusFilter, lockStatus) => {
+    async (tabId, filters, currentPage, statusFilter, lockStatus, month) => {
       const reqId = ++tabReqSeq.current;
       try {
         setTabLoading(true);
@@ -136,6 +142,7 @@ export default function MISReports() {
             limit: 25,
             statusFilter: tabId === "rm_cases" ? statusFilter : undefined,
             lockStatus: tabId === "locks_unlocks" ? lockStatus : undefined,
+            month: tabId === "scorecard" ? month : undefined,
           }),
         );
         if (reqId === tabReqSeq.current) {
@@ -170,6 +177,7 @@ export default function MISReports() {
       page,
       caseStatusFilter,
       lockStatusFilter,
+      scorecardMonth,
     );
   }, [
     activeTab,
@@ -177,6 +185,7 @@ export default function MISReports() {
     page,
     caseStatusFilter,
     lockStatusFilter,
+    scorecardMonth,
     fetchActiveTab,
   ]);
 
@@ -268,6 +277,7 @@ export default function MISReports() {
       page,
       caseStatusFilter,
       lockStatusFilter,
+      scorecardMonth,
     );
   };
 
@@ -280,6 +290,7 @@ export default function MISReports() {
           ...appliedFilters,
           statusFilter: activeTab === "rm_cases" ? caseStatusFilter : undefined,
           lockStatus: activeTab === "locks_unlocks" ? lockStatusFilter : undefined,
+          month: activeTab === "scorecard" ? scorecardMonth : undefined,
         }),
       );
       const blob = new Blob([res.data], { type: "text/csv;charset=utf-8;" });
@@ -682,6 +693,16 @@ export default function MISReports() {
           <TeamAccessTab
             data={tabData}
             onPageChange={setPage}
+            loading={tabLoading}
+          />
+        )}
+
+        {activeTab === "scorecard" && (
+          <ScorecardLeaderboardTab
+            data={tabData}
+            month={scorecardMonth}
+            onMonthChange={(nextMonth) => setScorecardMonth(nextMonth)}
+            onRefresh={handleRefresh}
             loading={tabLoading}
           />
         )}

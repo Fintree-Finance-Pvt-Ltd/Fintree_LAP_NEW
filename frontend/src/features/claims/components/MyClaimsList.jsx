@@ -389,9 +389,10 @@ export default function MyClaimsList({
             </button>
           )}
         </div>
-      ) : viewMode === "cards" ? (
-        /* CARDS GRID VIEW */
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      ) : (
+        <>
+          {/* Cards view: always shown on mobile (< md), and on desktop when viewMode === "cards" */}
+          <div className={`${viewMode === "cards" ? "grid" : "grid md:hidden"} grid-cols-1 md:grid-cols-2 gap-4`}>
           {filteredAndSortedClaims.map((claim) => {
             const catMeta = CATEGORY_META[claim.category] || CATEGORY_META.OTHER;
             const hasReceipt = Boolean(claim.receiptUrl);
@@ -556,12 +557,13 @@ export default function MyClaimsList({
               </div>
             );
           })}
-        </div>
-      ) : (
-        /* COMPACT TABLE VIEW */
-        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+          </div>
+
+          {/* COMPACT TABLE VIEW (Desktop >= md when viewMode === "table") */}
+          {viewMode === "table" && (
+            <div className="hidden overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs md:block">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                   <th className="px-4 py-3.5">Claim ID & Category</th>
@@ -695,6 +697,8 @@ export default function MyClaimsList({
             </table>
           </div>
         </div>
+          )}
+        </>
       )}
 
       {/* Inspect Single Claim Details Modal */}

@@ -6,12 +6,19 @@ import { RoleCode } from '../../common/enums/role.enum';
 import type { Actor } from '../applications/applications.service';
 import { Application } from '../applications/entities/application.entity';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
+import { UserMonthlyTarget } from '../reports/entities/user-monthly-target.entity';
+import {
+  computeRmScorecardMetrics,
+  parseMonthWindow,
+} from '../reports/scorecard.helper';
 
 @Injectable()
 export class DashboardsService {
   constructor(
     @InjectRepository(Application)
     private readonly applications: Repository<Application>,
+    @InjectRepository(UserMonthlyTarget)
+    private readonly targetsRepo: Repository<UserMonthlyTarget>,
     private readonly hierarchyService: HierarchyService,
     private readonly dataSource: DataSource,
   ) {}
@@ -31,6 +38,17 @@ export class DashboardsService {
     const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
     const owner = { createdBy: actor.id };
+    const actorId = Number(actor.id);
+    const todayIst = this.getTodayIstDate();
+    const {
+      month,
+      monthStartDate,
+      monthEndDate,
+      monthStartBound,
+      monthEndBound,
+      expectedWorkingDays,
+    } = parseMonthWindow();
+
     const [
       totalCases,
       draftCases,
@@ -41,6 +59,12 @@ export class DashboardsService {
       rejectedCases,
       todayCases,
       monthlyCases,
+      targetRow,
+      attMonthRows,
+      appMonthRows,
+      visitMonthRows,
+      docMonthRows,
+      actionCandidates,
     ] = await Promise.all([
       this.applications.count({ where: owner }),
       this.applications.count({
@@ -79,7 +103,160 @@ export class DashboardsService {
       }),
       this.applications.count({ where: { ...owner, createdAt: Between(todayStart, todayEnd) } }),
       this.applications.count({ where: { ...owner, createdAt: Between(monthStart, now) } }),
+      this.targetsRepo.findOne({ where: { userId: actorId, month } }),
+      this.dataSource.query(
+        `SELECT COUNT(DISTINCT date) AS attendanceDays
+         FROM lap_attendance
+         WHERE user_id = ? AND date >= ? AND date <= ?`,
+        [actorId, monthStartDate, monthEndDate],
+      ),
+      this.dataSource.query(
+        `SELECT
+           COUNT(id) AS leadsCreated,
+           SUM(CASE WHEN UPPER(status) IN ('BM_PENDING','SUBMITTED_TO_BM','BM_APPROVED','BM_QUERY','BM_REJECTED','REJECTED') THEN 1 ELSE 0 END) AS submittedOrDecided,
+           SUM(CASE WHEN UPPER(status) = 'BM_QUERY' THEN 1 ELSE 0 END) AS bmQueryCount,
+           SUM(CASE WHEN UPPER(status) IN ('BM_REJECTED','REJECTED') THEN 1 ELSE 0 END) AS rejectedCount,
+           SUM(CASE WHEN UPPER(status) = 'BM_APPROVED' AND sent_to_partner_id IS NOT NULL THEN 1 ELSE 0 END) AS sentToPartnerCount,
+           COALESCE(SUM(CASE WHEN UPPER(status) = 'BM_APPROVED' AND sent_to_partner_id IS NOT NULL THEN requested_amount ELSE 0 END), 0) AS routedVolume,
+           SUM(CASE WHEN rm_with_customer_photo_url IS NOT NULL AND TRIM(rm_with_customer_photo_url) <> '' THEN 1 ELSE 0 END) AS withCustomerPhotoCount
+         FROM applications
+         WHERE created_by = ? AND created_at >= ? AND created_at <= ?`,
+        [actorId, monthStartBound, monthEndBound],
+      ),
+      this.dataSource.query(
+        `SELECT COUNT(id) AS visitsLogged
+         FROM visits
+         WHERE created_by = ? AND created_at >= ? AND created_at <= ?`,
+        [actorId, monthStartBound, monthEndBound],
+      ),
+      this.dataSource.query(
+        `SELECT COUNT(id) AS docsUploaded
+         FROM documents
+         WHERE COALESCE(uploaded_by, created_by) = ? AND created_at >= ? AND created_at <= ?`,
+        [actorId, monthStartBound, monthEndBound],
+      ),
+      this.dataSource.query(
+        `SELECT
+           a.id,
+           a.application_number AS applicationNumber,
+           a.customer_name AS customerName,
+           a.mobile,
+           a.requested_amount AS requestedAmount,
+           a.status,
+           a.stage,
+           a.next_follow_up_date AS nextFollowUpDate,
+           a.bm_remarks AS bmRemarks,
+           a.rm_with_customer_photo_url AS rmWithCustomerPhotoUrl,
+           a.updated_at AS updatedAt,
+           p.name AS productName,
+           p.code AS productCode,
+           COALESCE(docAgg.docCount, 0) AS docCount,
+           COALESCE(visAgg.visitCount, 0) AS visitCount
+         FROM applications a
+         LEFT JOIN products p ON p.id = a.product_id
+         LEFT JOIN (
+           SELECT application_id, COUNT(*) AS docCount
+           FROM documents
+           GROUP BY application_id
+         ) docAgg ON docAgg.application_id = a.id
+         LEFT JOIN (
+           SELECT application_id, COUNT(*) AS visitCount
+           FROM visits
+           GROUP BY application_id
+         ) visAgg ON visAgg.application_id = a.id
+         WHERE (a.created_by = ? OR a.assigned_to = ?)
+           AND UPPER(a.status) NOT IN ('BM_APPROVED', 'BM_REJECTED', 'REJECTED')
+         ORDER BY a.updated_at DESC
+         LIMIT 60`,
+        [actorId, actorId],
+      ),
     ]);
+
+    const appM = appMonthRows?.[0] || {};
+    const targetLeads = targetRow ? Number(targetRow.targetLeads) : 15;
+    const targetPartnerRouted = targetRow
+      ? Number(targetRow.targetPartnerRouted)
+      : 5;
+    const targetVolume = targetRow ? Number(targetRow.targetVolume) : 5000000;
+
+    const myMetrics = computeRmScorecardMetrics({
+      attendanceDays: Number(attMonthRows?.[0]?.attendanceDays || 0),
+      leadsCreated: Number(appM.leadsCreated || 0),
+      visitsLogged: Number(visitMonthRows?.[0]?.visitsLogged || 0),
+      docsUploaded: Number(docMonthRows?.[0]?.docsUploaded || 0),
+      withCustomerPhotoCount: Number(appM.withCustomerPhotoCount || 0),
+      submittedOrDecided: Number(appM.submittedOrDecided || 0),
+      bmQueryCount: Number(appM.bmQueryCount || 0),
+      rejectedCount: Number(appM.rejectedCount || 0),
+      sentToPartnerCount: Number(appM.sentToPartnerCount || 0),
+      routedVolume: Number(appM.routedVolume || 0),
+      targetLeads,
+      targetPartnerRouted,
+      targetVolume,
+      targetWorkingDays: expectedWorkingDays,
+    });
+
+    const bmQueries: any[] = [];
+    const followUpsDue: any[] = [];
+    const almostReadyLeads: any[] = [];
+
+    for (const row of actionCandidates || []) {
+      const statusUpper = String(row.status || '').toUpperCase();
+      const docCount = Number(row.docCount || 0);
+      const visitCount = Number(row.visitCount || 0);
+      const hasCustomerPhoto = Boolean(row.rmWithCustomerPhotoUrl);
+
+      const missingItems: string[] = [];
+      if (!hasCustomerPhoto) missingItems.push('RM + Customer Live Selfie');
+      if (visitCount === 0) missingItems.push('Field Visit Verification');
+      if (docCount < 2) {
+        missingItems.push(
+          docCount === 0
+            ? 'KYC & Income Documents (PAN, Aadhaar, Bank Statement)'
+            : 'Remaining KYC / Income Proof Document',
+        );
+      }
+
+      const baseItem = {
+        id: Number(row.id),
+        applicationNumber: row.applicationNumber,
+        customerName: row.customerName,
+        mobile: row.mobile || '',
+        requestedAmount: Number(row.requestedAmount || 0),
+        status: row.status,
+        productName: row.productName || row.productCode || 'LAP',
+        nextFollowUpDate: row.nextFollowUpDate || null,
+        bmRemarks: row.bmRemarks || null,
+        docCount,
+        visitCount,
+        hasCustomerPhoto,
+        missingItems,
+        updatedAt: row.updatedAt,
+      };
+
+      if (statusUpper === 'BM_QUERY') {
+        if (bmQueries.length < 10) bmQueries.push(baseItem);
+        continue;
+      }
+
+      const followUpDateOnly = String(row.nextFollowUpDate || '').trim().slice(0, 10);
+      if (followUpDateOnly && /^\d{4}-\d{2}-\d{2}$/.test(followUpDateOnly) && followUpDateOnly <= todayIst) {
+        if (followUpsDue.length < 10) {
+          followUpsDue.push({
+            ...baseItem,
+            isOverdue: followUpDateOnly < todayIst,
+          });
+        }
+      }
+
+      if (
+        ['DRAFT', 'LEAD_CREATED', 'IN_PROGRESS'].includes(statusUpper) &&
+        almostReadyLeads.length < 10
+      ) {
+        almostReadyLeads.push(baseItem);
+      }
+    }
+
     return {
       data: {
         totalCases,
@@ -91,6 +268,25 @@ export class DashboardsService {
         rejectedCases,
         todayCases,
         monthlyCases,
+        myScorecard: {
+          month,
+          expectedWorkingDays,
+          isDefaultTarget: !targetRow,
+          targetLeads,
+          targetPartnerRouted,
+          targetVolume,
+          attendanceDays: Number(attMonthRows?.[0]?.attendanceDays || 0),
+          leadsCreated: Number(appM.leadsCreated || 0),
+          visitsLogged: Number(visitMonthRows?.[0]?.visitsLogged || 0),
+          sentToPartnerCount: Number(appM.sentToPartnerCount || 0),
+          routedVolume: Number(appM.routedVolume || 0),
+          ...myMetrics,
+        },
+        todayActions: {
+          bmQueries,
+          followUpsDue,
+          almostReadyLeads,
+        },
       },
     };
   }

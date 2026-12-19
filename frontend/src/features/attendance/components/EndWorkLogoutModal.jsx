@@ -25,6 +25,7 @@ export default function EndWorkLogoutModal({ onDirectLogout }) {
     isWorkStarted,
     isWorkEnded,
     attendanceRecord,
+    todaySummary,
     currentCoords,
     endWork,
     isSubmitting,
@@ -232,7 +233,7 @@ export default function EndWorkLogoutModal({ onDirectLogout }) {
           </div>
 
           <p className="mt-3 text-sm text-slate-300">
-            Wrap up your work session for today. Your exit time, location, and total hours will be updated in the LAP attendance register.
+            End your current work session. You can punch in again later today whenever you resume field work.
           </p>
 
           {/* Work Summary Box if Work is In Progress */}
@@ -240,7 +241,7 @@ export default function EndWorkLogoutModal({ onDirectLogout }) {
             <div className="mt-5 rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-sm shadow-inner space-y-3">
               <div className="flex items-center justify-between text-xs text-slate-300">
                 <span className="flex items-center gap-1.5 font-medium">
-                  <FiClock className="h-4 w-4 text-blue-400" /> Work Started At:
+                  <FiClock className="h-4 w-4 text-blue-400" /> Session #{todaySummary?.sessionCount || 1} Started:
                 </span>
                 <span className="font-semibold text-white">{startTimeFormatted}</span>
               </div>
@@ -293,7 +294,7 @@ export default function EndWorkLogoutModal({ onDirectLogout }) {
                   className="group relative flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 py-3.5 px-6 text-sm font-bold text-white shadow-lg shadow-amber-600/25 transition-all duration-200 hover:from-amber-500 hover:to-amber-400 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
                 >
                   <FiSave className="h-4 w-4 transition-transform group-hover:scale-110" />
-                  {isSubmitting ? "Recording End Time..." : "End Work & Save Data"}
+                  {isSubmitting ? "Recording Punch Out..." : "Punch Out (End Current Session)"}
                 </button>
 
                 <button

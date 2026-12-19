@@ -22,13 +22,18 @@ export default function StartWorkModal() {
   const { user } = useAuth();
   const {
     showStartModal,
+    setShowStartModal,
     dismissStartModalForSession,
     startWork,
     isSubmitting,
     isWorkStarted,
     isRmUser,
     currentCoords,
+    todaySummary,
   } = useAttendance();
+
+  const completedCount = todaySummary?.completedSessionCount || 0;
+  const isResumeSession = completedCount > 0;
 
   const regionLabel =
     [user?.stateName, user?.countryName].filter(Boolean).join(", ") ||
@@ -196,13 +201,17 @@ export default function StartWorkModal() {
         {/* Decorative Top Accent Bar */}
         <div className="h-2 w-full bg-gradient-to-r from-blue-500 via-indigo-500 to-cyan-400" />
 
-        {/* Close / Dismiss Button (hidden for RM because punch-in is mandatory) */}
-        {!isRmUser && (
+        {/* Close / Dismiss Button (allow closing if resuming unless mandatory initial punch-in) */}
+        {(!isRmUser || isResumeSession) && (
           <button
             type="button"
-            onClick={dismissStartModalForSession}
+            onClick={() =>
+              isResumeSession
+                ? setShowStartModal(false)
+                : dismissStartModalForSession()
+            }
             className="absolute right-4 top-5 rounded-full p-2 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
-            title="Remind me later"
+            title="Close"
           >
             <FiX className="h-5 w-5" />
           </button>
@@ -216,16 +225,30 @@ export default function StartWorkModal() {
             </div>
             <div>
               <span className="text-xs font-semibold uppercase tracking-wider text-blue-400">
-                Daily Attendance
+                {isResumeSession
+                  ? `Session #${completedCount + 1} · Today`
+                  : "Daily Attendance"}
               </span>
               <h3 className="text-2xl font-bold tracking-tight text-white">
-                Start Your Work Day
+                {isResumeSession ? "Resume Your Work Session" : "Start Your Work Day"}
               </h3>
             </div>
           </div>
 
           <p className="mt-3 text-sm text-slate-300">
-            Good day, <span className="font-semibold text-white">{user?.name || "User"}</span>! Please punch in your attendance with your current location to begin your work session.
+            {isResumeSession ? (
+              <>
+                Welcome back, <span className="font-semibold text-white">{user?.name || "User"}</span>! You have logged{" "}
+                <span className="font-semibold text-emerald-300">
+                  {completedCount} session{completedCount > 1 ? "s" : ""} ({todaySummary?.totalHours || "0m"})
+                </span>{" "}
+                today. Punch in again to start session #{completedCount + 1}.
+              </>
+            ) : (
+              <>
+                Good day, <span className="font-semibold text-white">{user?.name || "User"}</span>! Please punch in your attendance with your current location to begin your work session.
+              </>
+            )}
           </p>
 
           {/* Time & Date Display Box */}
@@ -316,7 +339,7 @@ export default function StartWorkModal() {
               ) : (
                 <>
                   <FiPlay className="h-4 w-4 transition-transform group-hover:scale-110" />
-                  <span>Start Work</span>
+                  <span>{isResumeSession ? `Start Session #${completedCount + 1}` : "Start Work"}</span>
                 </>
               )}
             </button>

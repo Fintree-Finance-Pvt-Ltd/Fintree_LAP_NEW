@@ -4,15 +4,21 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Building2,
+  Camera,
   CheckCircle2,
   FileText,
   MapPin,
+  MessageCircle,
   Phone,
+  ShieldCheck,
   Users,
+  X,
+  ZoomIn,
 } from "lucide-react";
 
 import AppCard from "../../../components/common/AppCard.jsx";
 import AppLoader from "../../../components/common/AppLoader.jsx";
+import CameraSelfieCapture from "../../../components/common/CameraSelfieCapture.jsx";
 import PageHeader from "../../../components/common/PageHeader.jsx";
 import WorkflowHistory from "../../../components/workflow/WorkflowHistory.jsx";
 
@@ -21,6 +27,11 @@ import { rmApi } from "../../rm/rmApi.js";
 import { buildWorkflowTimeline } from "../../rm/rmUtils.js";
 import { useAuth } from "../../../hooks/useAuth.js";
 import { getDocumentUrl } from "../../../utils/fileUrl.js";
+import { getLastKnownCoords } from "../../../utils/geoUtils.js";
+import {
+  buildPendingDocsWhatsAppUrl,
+  calcHaversineKm,
+} from "../../../utils/actionUtils.js";
 
 const unwrapPayload = (response) => {
   if (response?.data?.data !== undefined) {
@@ -219,6 +230,36 @@ export default function ApplicationDetailsPage() {
   const [showAllDocuments, setShowAllDocuments] = useState(false);
   const [submitMessage, setSubmitMessage] = useState("");
   const [mobileSection, setMobileSection] = useState("ALL");
+  const [showFieldPhotoModal, setShowFieldPhotoModal] = useState(false);
+  const [showCompareLightbox, setShowCompareLightbox] = useState(false);
+  const [fieldPhotoError, setFieldPhotoError] = useState("");
+
+  const uploadFieldPhoto = useMutation({
+    mutationFn: async (file) => {
+      const formData = new FormData();
+      formData.append("file", file);
+      const cached = getLastKnownCoords();
+      if (cached?.latitude && cached?.longitude) {
+        formData.append("latitude", String(cached.latitude));
+        formData.append("longitude", String(cached.longitude));
+      }
+      return rmApi.uploadRmWithCustomerPhoto(applicationId, formData);
+    },
+    onSuccess: async () => {
+      setFieldPhotoError("");
+      setShowFieldPhotoModal(false);
+      await queryClient.invalidateQueries({
+        queryKey: ["application", applicationId],
+      });
+    },
+    onError: (err) => {
+      setFieldPhotoError(
+        err?.response?.data?.message ||
+          err?.message ||
+          "Unable to upload field verification photo.",
+      );
+    },
+  });
 
   const submitToBm = useMutation({
     mutationFn: () => rmApi.submitToBm(applicationId),
@@ -397,6 +438,36 @@ export default function ApplicationDetailsPage() {
     businessName: application.businessName,
   };
 
+  const geoRefPoint =
+    fieldVisits.find((v) => v?.latitude && v?.longitude) ||
+    geoLocations.find((g) => g?.latitude && g?.longitude) ||
+    null;
+
+  const geoConsistencyKm = calcHaversineKm(
+    application.rmWithCustomerLat,
+    application.rmWithCustomerLng,
+    geoRefPoint?.latitude,
+    geoRefPoint?.longitude,
+  );
+
+  const missingDocHints = [];
+  if (!application.rmWithCustomerPhotoUrl) {
+    missingDocHints.push("RM + Customer Live Verification Photo");
+  }
+  if (fieldVisits.length === 0) {
+    missingDocHints.push("Field Visit Inspection");
+  }
+  if (documents.length < 4) {
+    missingDocHints.push("Pending KYC, Bank Statement & Property Documents");
+  }
+  const whatsappDocsUrl = buildPendingDocsWhatsAppUrl({
+    mobile: applicant.mobile,
+    customerName: applicant.name,
+    applicationNumber: application.applicationNumber,
+    missingItems: missingDocHints,
+    bmRemarks: appStatusUpper === "BM_QUERY" ? application.bmRemarks : "",
+  });
+
   return (
     <div className="space-y-4 text-slate-800 sm:space-y-6">
       <div className="mx-auto max-w-[1600px] space-y-4 sm:space-y-6">
@@ -501,7 +572,7 @@ export default function ApplicationDetailsPage() {
                 </div>
               )}
 
-              {(canSubmitToBm || canBmReview) && (
+              {(canSubmitToBm || canBmReview || whatsappDocsUrl) && (
                 <div className="mt-2 flex flex-wrap items-center gap-3">
                   {canSubmitToBm && appStageUpper === "RM" && (
                     <button
@@ -515,6 +586,18 @@ export default function ApplicationDetailsPage() {
                     >
                       {submitToBm.isPending ? "Submitting..." : "Submit to BM"}
                     </button>
+                  )}
+
+                  {whatsappDocsUrl && (
+                    <a
+                      href={whatsappDocsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      WhatsApp Docs Reminder
+                    </a>
                   )}
 
                   {canBmReview &&
@@ -557,6 +640,158 @@ export default function ApplicationDetailsPage() {
                   </p>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Employee Identity Verification (Anti-Proxy Check) */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:rounded-3xl sm:p-6">
+          <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-blue-50 text-blue-600">
+                <ShieldCheck className="h-5 w-5" />
+              </span>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 sm:text-base">
+                  Employee Identity Verification (Anti-Proxy Check)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Compare the creator&apos;s first-login baseline selfie against the live field photo taken with the lead customer.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {geoConsistencyKm !== null && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold tabular-nums ${
+                    geoConsistencyKm <= 15
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-amber-200 bg-amber-50 text-amber-800"
+                  }`}
+                >
+                  <MapPin className="h-3.5 w-3.5" />
+                  {geoConsistencyKm <= 15
+                    ? `Same Area Verified (${geoConsistencyKm} km)`
+                    : `Location Gap (${geoConsistencyKm} km)`}
+                </span>
+              )}
+              {(application.creator?.selfieUrl || application.rmWithCustomerPhotoUrl) && (
+                <button
+                  type="button"
+                  onClick={() => setShowCompareLightbox(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                  Compare Side-by-Side
+                </button>
+              )}
+
+              {canSubmitToBm && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFieldPhotoError("");
+                    setShowFieldPhotoModal(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  {application.rmWithCustomerPhotoUrl
+                    ? "Update Lead Photo"
+                    : "Capture RM + Customer Photo"}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {/* Left: Creator Baseline Selfie */}
+            <div className="flex gap-3.5 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5">
+              <button
+                type="button"
+                disabled={!application.creator?.selfieUrl}
+                onClick={() => setShowCompareLightbox(true)}
+                className="h-24 w-24 shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-white disabled:cursor-default sm:h-28 sm:w-28"
+              >
+                {application.creator?.selfieUrl ? (
+                  <img
+                    src={getDocumentUrl(application.creator.selfieUrl)}
+                    alt="Employee Baseline Selfie"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full flex-col items-center justify-center gap-1 p-2 text-center text-[10px] font-semibold text-slate-400">
+                    <Users className="h-5 w-5" />
+                    No Selfie
+                  </div>
+                )}
+              </button>
+
+              <div className="min-w-0 flex-1 space-y-1">
+                <span className="inline-flex rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-blue-700">
+                  Registered Employee Selfie
+                </span>
+                <p className="truncate text-sm font-bold text-slate-900">
+                  {application.creator?.name || "Creator Not Linked"}
+                </p>
+                <p className="text-xs text-slate-500">
+                  {application.creator?.mobile || "—"}
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  {application.creator?.selfieCapturedAt
+                    ? `Registered: ${formatDateTime(application.creator.selfieCapturedAt)}`
+                    : "Baseline selfie not captured yet"}
+                </p>
+              </div>
+            </div>
+
+            {/* Right: RM + Lead Person Photo */}
+            <div className="flex gap-3.5 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5">
+              <button
+                type="button"
+                disabled={!application.rmWithCustomerPhotoUrl}
+                onClick={() => setShowCompareLightbox(true)}
+                className="h-24 w-24 shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-white disabled:cursor-default sm:h-28 sm:w-28"
+              >
+                {application.rmWithCustomerPhotoUrl ? (
+                  <img
+                    src={getDocumentUrl(application.rmWithCustomerPhotoUrl)}
+                    alt="RM with Lead Person"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full flex-col items-center justify-center gap-1 p-2 text-center text-[10px] font-semibold text-amber-600">
+                    <Camera className="h-5 w-5" />
+                    Pending
+                  </div>
+                )}
+              </button>
+
+              <div className="min-w-0 flex-1 space-y-1">
+                <span
+                  className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                    application.rmWithCustomerPhotoUrl
+                      ? "bg-emerald-50 text-emerald-700"
+                      : "bg-amber-50 text-amber-700"
+                  }`}
+                >
+                  RM + Lead Person Field Photo
+                </span>
+                <p className="truncate text-sm font-bold text-slate-900">
+                  {application.customerName || "Customer Visit Photo"}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {application.rmWithCustomerPhotoAt
+                    ? `Captured: ${formatDateTime(application.rmWithCustomerPhotoAt)}`
+                    : "Not captured during lead creation"}
+                </p>
+                {application.rmWithCustomerLat && application.rmWithCustomerLng && (
+                  <p className="font-mono text-[10px] text-slate-400">
+                    GPS: {application.rmWithCustomerLat}, {application.rmWithCustomerLng}
+                  </p>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -998,6 +1233,109 @@ export default function ApplicationDetailsPage() {
           </div>
         </div>
       </div>
+
+      {showFieldPhotoModal && (
+        <div className="fixed inset-0 z-[140] flex items-end justify-center bg-slate-950/70 p-3 backdrop-blur-sm sm:items-center sm:p-4">
+          <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6">
+            <div className="mb-2 flex justify-end">
+              <button
+                type="button"
+                aria-label="Close camera modal"
+                onClick={() => setShowFieldPhotoModal(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <CameraSelfieCapture
+              title="Capture RM + Lead Person Photo"
+              subtitle="Take a clear live photo showing both the employee and the lead customer."
+              initialFacingMode="environment"
+              allowCameraSwitch={true}
+              confirmLabel="Save Verification Photo"
+              busy={uploadFieldPhoto.isPending}
+              error={fieldPhotoError}
+              onCancel={() => setShowFieldPhotoModal(false)}
+              onConfirmFile={(file) => uploadFieldPhoto.mutate(file)}
+            />
+          </div>
+        </div>
+      )}
+
+      {showCompareLightbox && (
+        <div className="fixed inset-0 z-[150] flex items-center justify-center bg-slate-950/80 p-3 backdrop-blur-sm sm:p-6">
+          <div className="max-h-[92dvh] w-full max-w-4xl overflow-y-auto rounded-3xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-6">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Identity Comparison — {application.applicationNumber || `#${applicationId}`}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Creator: {application.creator?.name || "Unknown"} ({application.creator?.mobile || "—"})
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close comparison"
+                onClick={() => setShowCompareLightbox(false)}
+                className="rounded-xl bg-slate-100 p-2 text-slate-600 hover:bg-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <div className="text-xs font-bold uppercase tracking-wider text-blue-700">
+                  1. Employee Registered Selfie
+                </div>
+                <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 aspect-[4/3]">
+                  {application.creator?.selfieUrl ? (
+                    <img
+                      src={getDocumentUrl(application.creator.selfieUrl)}
+                      alt="Registered Employee Selfie"
+                      className="h-full w-full object-contain"
+                    />
+                  ) : (
+                    <div className="flex h-full items-center justify-center text-xs font-semibold text-slate-400">
+                      Not Captured
+                    </div>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  {application.creator?.selfieCapturedAt
+                    ? `Captured: ${formatDateTime(application.creator.selfieCapturedAt)}`
+                    : "No baseline selfie recorded"}
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                  2. RM + Lead Person Field Photo
+                </div>
+                <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 aspect-[4/3]">
+                  {application.rmWithCustomerPhotoUrl ? (
+                    <img
+                      src={getDocumentUrl(application.rmWithCustomerPhotoUrl)}
+                      alt="RM with Lead Person"
+                      className="h-full w-full object-contain"
+                    />
+                  ) : (
+                    <div className="flex h-full items-center justify-center text-xs font-semibold text-amber-600">
+                      Not Captured Yet
+                    </div>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  {application.rmWithCustomerPhotoAt
+                    ? `Captured: ${formatDateTime(application.rmWithCustomerPhotoAt)}`
+                    : "No field photo recorded"}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

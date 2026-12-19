@@ -31,6 +31,25 @@ const authSlice = createSlice({
       tokenManager.setAccessToken(accessToken);
       window.localStorage.setItem('loginDetails', JSON.stringify(action.payload));
     },
+    updateUserSelfie: (state, action) => {
+      const { selfieUrl, selfieCapturedAt } = action.payload || {};
+      if (!state.user) return;
+      state.user = {
+        ...state.user,
+        selfieUrl: selfieUrl ?? null,
+        selfieCapturedAt: selfieCapturedAt ?? null,
+      };
+      try {
+        const stored = JSON.parse(window.localStorage.getItem('loginDetails') || 'null');
+        if (stored?.user) {
+          stored.user.selfieUrl = state.user.selfieUrl;
+          stored.user.selfieCapturedAt = state.user.selfieCapturedAt;
+          window.localStorage.setItem('loginDetails', JSON.stringify(stored));
+        }
+      } catch {
+        // ignore storage errors
+      }
+    },
     clearCredentials: (state) => {
       state.user = null;
       state.accessToken = null;
@@ -44,5 +63,5 @@ const authSlice = createSlice({
   }
 });
 
-export const { setCredentials, clearCredentials } = authSlice.actions;
+export const { setCredentials, updateUserSelfie, clearCredentials } = authSlice.actions;
 export default authSlice.reducer;

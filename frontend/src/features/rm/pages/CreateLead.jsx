@@ -40,7 +40,7 @@ export default function CreateLead() {
   const location = useLocation();
   const [currentStep, setCurrentStep] = useState(1);
 
-  const { isWorkStarted, setShowStartModal } = useAttendance();
+  const { isWorkStarted, setShowStartModal, currentCoords } = useAttendance();
   const [followUpModalOpen, setFollowUpModalOpen] = useState(false);
   const [followUpData, setFollowUpData] = useState({
     nextFollowUpDate: "",
@@ -50,6 +50,8 @@ export default function CreateLead() {
   });
 
   const [customerPhotoFile, setCustomerPhotoFile] = useState(null);
+  const [rmWithCustomerPhotoUrl, setRmWithCustomerPhotoUrl] = useState("");
+  const [rmWithCustomerPhotoAt, setRmWithCustomerPhotoAt] = useState(null);
 
   const [createdApplicationId, setCreatedApplicationId] = useState(null);
 
@@ -1040,6 +1042,68 @@ export default function CreateLead() {
         error?.response?.data?.message ||
           error?.message ||
           "Unable to upload customer photo.",
+      );
+    },
+  });
+
+  const uploadRmCustomerPhotoMutation = useMutation({
+    mutationFn: async (file) => {
+      if (!file) {
+        throw new Error("Please capture or choose RM with lead person photo.");
+      }
+      let targetApplicationId = createdApplicationId ?? applicationId;
+      if (!targetApplicationId) {
+        if (!formData.customerName.trim() || !formData.mobileNumber.trim()) {
+          throw new Error(
+            "Please enter Customer Name and Mobile Number before capturing verification photo.",
+          );
+        }
+        const draftRes = unwrapResponse(
+          await rmApi.saveDraft(buildPayload(false)),
+        );
+        const draftData = draftRes?.data ?? draftRes;
+        targetApplicationId =
+          draftData?.id ||
+          draftData?.applicationId ||
+          draftData?.application?.id;
+        if (!targetApplicationId) {
+          throw new Error("Could not initialize lead draft.");
+        }
+        setCreatedApplicationId(Number(targetApplicationId));
+      }
+
+      const payload = new FormData();
+      payload.append("file", file);
+      if (currentCoords?.latitude && currentCoords?.longitude) {
+        payload.append("latitude", String(currentCoords.latitude));
+        payload.append("longitude", String(currentCoords.longitude));
+      }
+
+      const res = await rmApi.uploadRmWithCustomerPhoto(
+        Number(targetApplicationId),
+        payload,
+      );
+      return { res, targetApplicationId: Number(targetApplicationId) };
+    },
+    onSuccess: async (result) => {
+      const payload = result?.res?.data?.data ?? result?.res?.data ?? result?.res ?? {};
+      const targetId = result?.targetApplicationId || createdApplicationId || applicationId;
+      if (payload.rmWithCustomerPhotoUrl) {
+        setRmWithCustomerPhotoUrl(payload.rmWithCustomerPhotoUrl);
+        setRmWithCustomerPhotoAt(payload.rmWithCustomerPhotoAt || new Date().toISOString());
+      }
+      setMessageType("success");
+      setMessage("RM & lead person verification photo uploaded successfully.");
+      await queryClient.invalidateQueries({
+        queryKey: ["application", targetId],
+      });
+    },
+    onError: (error) => {
+      setMessageType("error");
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to upload RM & lead person photo.",
       );
     },
   });
@@ -3079,6 +3143,10 @@ export default function CreateLead() {
 
     setCreatedApplicationId(Number(application.id || applicationId));
     setApplicationNumber(application.applicationNumber || "");
+    if (application.rmWithCustomerPhotoUrl) {
+      setRmWithCustomerPhotoUrl(application.rmWithCustomerPhotoUrl);
+      setRmWithCustomerPhotoAt(application.rmWithCustomerPhotoAt || null);
+    }
     if (application.productId || application.product?.id) {
       setExistingProduct({
         id: Number(application.productId || application.product?.id),
@@ -3895,13 +3963,28 @@ export default function CreateLead() {
   });
 
   const submitDraftMutation = useMutation({
-    mutationFn: () =>
-      rmApi.submitDraft(
-        Number(createdApplicationId ?? applicationId),
-        buildPayload(false),
-      ),
-    onSuccess: async () => {
-      const idToInvalidate = createdApplicationId ?? applicationId;
+    mutationFn: async () => {
+      let targetId = createdApplicationId ?? applicationId;
+      if (!targetId) {
+        const draftRes = unwrapResponse(
+          await rmApi.saveDraft(buildPayload(false)),
+        );
+        const draftData = draftRes?.data ?? draftRes;
+        targetId =
+          draftData?.id ||
+          draftData?.applicationId ||
+          draftData?.application?.id;
+        if (!targetId) {
+          throw new Error("Unable to initialize lead draft before submission.");
+        }
+        setCreatedApplicationId(Number(targetId));
+      }
+
+      const res = await rmApi.submitDraft(Number(targetId), buildPayload(false));
+      return { res, submittedId: Number(targetId) };
+    },
+    onSuccess: async ({ submittedId }) => {
+      const idToInvalidate = submittedId || createdApplicationId || applicationId;
 
       let secondarySyncWarning = "";
       try {
@@ -3926,13 +4009,19 @@ export default function CreateLead() {
         queryClient.invalidateQueries({ queryKey: ["rm-applications"] }),
         queryClient.invalidateQueries({ queryKey: ["rm-dashboard"] }),
         queryClient.invalidateQueries({
+          queryKey: ["application", idToInvalidate],
+        }),
+        queryClient.invalidateQueries({
           queryKey: ["rm-workflow", idToInvalidate],
         }),
       ]);
       setMessageType(secondarySyncWarning ? "error" : "success");
       setMessage(
-        secondarySyncWarning || "✓ Submitted successfully.",
+        secondarySyncWarning || "✓ Lead submitted successfully.",
       );
+      if (!secondarySyncWarning && idToInvalidate) {
+        navigate(`/applications/${idToInvalidate}`, { replace: true });
+      }
     },
     onError: (error) => {
       setMessageType("error");
@@ -4047,13 +4136,12 @@ export default function CreateLead() {
 
   const handleSubmitForReview = () => {
     setMessage("");
-    const idToSubmit = createdApplicationId ?? applicationId;
-
-    if (!idToSubmit) {
+    if (!isWorkStarted) {
       setMessageType("error");
       setMessage(
-        "Please execute a 'Save Draft' sequence before invoking workflow evaluations.",
+        "You must start work / punch in before submitting a lead.",
       );
+      setShowStartModal(true);
       return;
     }
     if (!validateFullSubmission()) return;
@@ -4066,7 +4154,8 @@ export default function CreateLead() {
     submitDraftMutation.isPending ||
     uploadPanDocumentMutation.isPending ||
     uploadAadhaarDocumentMutation.isPending ||
-    uploadCustomerPhotoMutation.isPending;
+    uploadCustomerPhotoMutation.isPending ||
+    uploadRmCustomerPhotoMutation.isPending;
 
   return (
     <div className="min-h-[calc(100vh-130px)] md:h-[calc(100vh-130px)] md:min-h-[520px] w-full bg-white rounded-2xl border border-slate-200/90 flex flex-col overflow-hidden shadow-xs antialiased">
@@ -4325,6 +4414,9 @@ export default function CreateLead() {
                   customerPhotoFile={customerPhotoFile}
                   handleCustomerPhotoChange={handleCustomerPhotoChange}
                   uploadCustomerPhotoMutation={uploadCustomerPhotoMutation}
+                  rmWithCustomerPhotoUrl={rmWithCustomerPhotoUrl}
+                  rmWithCustomerPhotoAt={rmWithCustomerPhotoAt}
+                  uploadRmCustomerPhotoMutation={uploadRmCustomerPhotoMutation}
                 />
               )}
 
@@ -4532,6 +4624,7 @@ export default function CreateLead() {
                   isApplicantPanUploaded={isApplicantPanUploaded}
                   isApplicantAadhaarUploaded={isApplicantAadhaarUploaded}
                   isApplicantPhotoUploaded={isApplicantPhotoUploaded}
+                  hasRmWithCustomerPhoto={Boolean(rmWithCustomerPhotoUrl)}
                   isApplicantSaleDeedUploaded={isApplicantSaleDeedUploaded}
                   isApplicantPropertyTaxReceiptUploaded={
                     isApplicantPropertyTaxReceiptUploaded

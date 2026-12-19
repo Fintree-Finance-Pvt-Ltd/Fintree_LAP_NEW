@@ -37,6 +37,9 @@ export const usersApi = {
     `/users/${userId}`,
   ),
 
+  resetUserSelfie: (userId) =>
+    apiClient.delete(`/users/${userId}/selfie`),
+
   // Permissions
   getPermissions: (config = {}) =>
     apiClient.get(

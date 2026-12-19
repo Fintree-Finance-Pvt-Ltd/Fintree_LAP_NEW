@@ -100,6 +100,9 @@ export const rmApi = {
   replaceApplication: (applicationId, payload) =>
     apiClient.put(`/applications/${applicationId}`, payload),
 
+  uploadRmWithCustomerPhoto: (applicationId, formData) =>
+    apiClient.post(`/applications/${applicationId}/rm-customer-photo`, formData),
+
   deleteApplication: (applicationId) =>
     apiClient.delete(`/applications/${applicationId}`),
 

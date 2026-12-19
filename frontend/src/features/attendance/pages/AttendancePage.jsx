@@ -42,8 +42,8 @@ export default function AttendancePage() {
   const { user } = useAuth();
   const {
     isWorkStarted,
-    isWorkEnded,
     attendanceRecord,
+    todaySummary,
     setShowStartModal,
     setShowEndModal,
   } = useAttendance();
@@ -123,7 +123,7 @@ export default function AttendancePage() {
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [isWorkStarted, todaySummary?.sessionCount]);
 
   // Background Reverse Geocoding for displayed records with missing address names
   useEffect(() => {
@@ -628,7 +628,7 @@ export default function AttendancePage() {
             </div>
 
             {/* GPS Tracking Badge / Status Banner */}
-            {isWorkStarted && !isWorkEnded ? (
+            {isWorkStarted ? (
               <div className="flex flex-1 sm:flex-initial items-center gap-2 rounded-xl sm:rounded-2xl border border-emerald-400/40 bg-emerald-500/20 px-3 py-2 sm:px-3.5 sm:py-2.5 text-xs font-bold text-emerald-200 backdrop-blur-md shadow-lg shadow-emerald-950/20 animate-pulse">
                 <span className="relative flex h-2.5 w-2.5 sm:h-3 sm:w-3">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
@@ -636,17 +636,19 @@ export default function AttendancePage() {
                 </span>
                 <div>
                   <div className="leading-tight text-[11px] sm:text-xs">
-                    Live GPS Active
+                    Live GPS Active{todaySummary?.sessionCount > 1 ? ` · Session #${todaySummary.sessionCount}` : ""}
                   </div>
                   <div className="text-[9px] sm:text-[10px] font-normal text-emerald-300/80">
                     Continuous tracking
                   </div>
                 </div>
               </div>
-            ) : isWorkEnded ? (
+            ) : todaySummary?.completedSessionCount > 0 ? (
               <div className="flex items-center gap-1.5 rounded-xl sm:rounded-2xl border border-blue-400/30 bg-blue-500/15 px-3 py-2 sm:px-3.5 sm:py-2.5 text-xs font-bold text-blue-200 backdrop-blur-md">
                 <FiCheckCircle className="h-4 w-4 text-blue-300 shrink-0" />
-                <span>Shift Completed</span>
+                <span>
+                  {todaySummary.completedSessionCount} Shift{todaySummary.completedSessionCount > 1 ? "s" : ""} · {todaySummary.totalHours} Logged
+                </span>
               </div>
             ) : (
               <div className="flex items-center gap-1.5 rounded-xl sm:rounded-2xl border border-amber-400/30 bg-amber-500/15 px-3 py-2 sm:px-3.5 sm:py-2.5 text-xs font-bold text-amber-200 backdrop-blur-md">
@@ -667,9 +669,13 @@ export default function AttendancePage() {
                 className="group flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl bg-gradient-to-r from-blue-500 via-indigo-500 to-blue-600 px-3.5 py-2 sm:px-4 sm:py-2.5 text-xs font-bold text-white shadow-lg shadow-blue-500/30 transition-all hover:from-blue-400 hover:to-indigo-500 hover:shadow-blue-500/50 active:scale-95 cursor-pointer"
               >
                 <FiPlayCircle className="h-4 w-4 transition-transform group-hover:scale-110" />
-                <span>Punch In / Start Work</span>
+                <span>
+                  {todaySummary?.completedSessionCount > 0
+                    ? `Punch In Again (Session #${todaySummary.completedSessionCount + 1})`
+                    : "Punch In / Start Work"}
+                </span>
               </button>
-            ) : !isWorkEnded ? (
+            ) : (
               <button
                 type="button"
                 onClick={() => setShowEndModal(true)}
@@ -678,11 +684,6 @@ export default function AttendancePage() {
                 <FiStopCircle className="h-4 w-4 transition-transform group-hover:scale-110" />
                 <span>Punch Out & Stop GPS</span>
               </button>
-            ) : (
-              <div className="flex items-center gap-1.5 rounded-xl border border-emerald-400/30 bg-emerald-500/20 px-3 py-2 text-xs font-bold text-emerald-300">
-                <FiCheckCircle className="h-4 w-4 text-emerald-400" />
-                <span>Work Saved</span>
-              </div>
             )}
 
             <button
@@ -806,34 +807,36 @@ export default function AttendancePage() {
               <div className="mt-2 sm:mt-3">
                 <span
                   className={`inline-flex items-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-3 py-0.5 sm:py-1 text-[10px] sm:text-xs font-bold truncate max-w-full ${
-                    isWorkStarted && !isWorkEnded
+                    isWorkStarted
                       ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
-                      : isWorkEnded
+                      : todaySummary?.completedSessionCount > 0
                         ? "bg-blue-100 text-blue-800 border border-blue-200"
                         : "bg-amber-100 text-amber-800 border border-amber-200"
                   }`}
                 >
                   <span
                     className={`h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full shrink-0 ${
-                      isWorkStarted && !isWorkEnded
+                      isWorkStarted
                         ? "bg-emerald-600 animate-pulse"
-                        : isWorkEnded
+                        : todaySummary?.completedSessionCount > 0
                           ? "bg-blue-600"
                           : "bg-amber-600"
                     }`}
                   />
                   <span className="truncate">
-                    {isWorkStarted && !isWorkEnded
+                    {isWorkStarted
                       ? "In Progress (Live GPS)"
-                      : isWorkEnded
-                        ? "Shift Done"
+                      : todaySummary?.completedSessionCount > 0
+                        ? `${todaySummary.completedSessionCount} Shift${todaySummary.completedSessionCount > 1 ? "s" : ""} Done`
                         : "Not Started"}
                   </span>
                 </span>
                 <p className="mt-1 sm:mt-2 text-[10px] sm:text-xs text-slate-500 font-medium truncate">
-                  {attendanceRecord?.startTime
+                  {isWorkStarted && attendanceRecord?.startTime
                     ? `In: ${safeFormatTime(attendanceRecord.startTime)}`
-                    : "No check-in yet"}
+                    : todaySummary?.completedSessionCount > 0
+                      ? `Total today: ${todaySummary.totalHours || "0m"}`
+                      : "No check-in yet"}
                 </p>
               </div>
             </div>

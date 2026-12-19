@@ -21,8 +21,8 @@ export default function Header() {
   const { setMobileNavOpen } = useLayout();
   const {
     isWorkStarted,
-    isWorkEnded,
     attendanceRecord,
+    todaySummary,
     setShowStartModal,
     setShowEndModal,
   } = useAttendance();
@@ -172,7 +172,7 @@ export default function Header() {
             </Link>
           )}
 
-          {isWorkStarted && !isWorkEnded ? (
+          {isWorkStarted ? (
             <div className="flex items-center gap-2">
               <div className="hidden items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 lg:flex">
                 <span className="relative flex h-2 w-2">
@@ -180,33 +180,44 @@ export default function Header() {
                   <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
                 </span>
                 <FiClock className="h-3.5 w-3.5 text-emerald-600" />
-                <span>Working {startTimeStr ? `(${startTimeStr})` : ""}</span>
+                <span>
+                  Working {startTimeStr ? `(${startTimeStr})` : ""}
+                  {todaySummary?.sessionCount > 1 ? ` · #${todaySummary.sessionCount}` : ""}
+                </span>
               </div>
 
               <button
                 type="button"
                 onClick={() => setShowEndModal(true)}
                 className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-100 sm:px-3"
-                title="End Work and record today's exit time & hours"
+                title="Punch Out current session (you can punch in again later today)"
               >
                 <FiStopCircle className="h-3.5 w-3.5 text-amber-600" />
-                <span className="hidden sm:inline">End Time</span>
+                <span className="hidden sm:inline">Punch Out</span>
               </button>
             </div>
-          ) : isWorkEnded ? (
-            <div className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600 sm:flex">
-              <FiCheckCircle className="h-3.5 w-3.5 text-emerald-600" />
-              <span>Work Ended ({attendanceRecord?.totalHours || "Logged"})</span>
-            </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => setShowStartModal(true)}
-              className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2563eb] px-3 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#1d4ed8] active:scale-95 sm:px-3.5"
-            >
-              <FiPlayCircle className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Start Work</span>
-            </button>
+            <div className="flex items-center gap-2">
+              {todaySummary?.completedSessionCount > 0 && (
+                <div className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600 md:flex">
+                  <FiCheckCircle className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>
+                    {todaySummary.completedSessionCount} shift{todaySummary.completedSessionCount > 1 ? "s" : ""} · {todaySummary.totalHours}
+                  </span>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowStartModal(true)}
+                className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2563eb] px-3 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#1d4ed8] active:scale-95 sm:px-3.5"
+              >
+                <FiPlayCircle className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">
+                  {todaySummary?.completedSessionCount > 0 ? "Punch In Again" : "Start Work"}
+                </span>
+              </button>
+            </div>
           )}
 
           <button

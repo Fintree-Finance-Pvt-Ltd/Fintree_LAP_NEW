@@ -1,12 +1,15 @@
-import { Controller, Get, Query, Res } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
+import { PERMISSIONS } from '../../common/constants/permissions.constant';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { Permissions } from '../../common/decorators/permissions.decorator';
 import type { Actor } from '../applications/applications.service';
 import { ReportsService } from './reports.service';
 
 @ApiTags('Reports')
 @ApiBearerAuth()
+@Permissions(PERMISSIONS.REPORTS_READ)
 @Controller('reports')
 export class ReportsController {
   constructor(private readonly reportsService: ReportsService) {}
@@ -89,6 +92,22 @@ export class ReportsController {
     @CurrentUser() user: Actor,
   ) {
     return this.reportsService.getTeamAccessReport(query, user);
+  }
+
+  @Get('scorecard')
+  getScorecard(
+    @Query() query: Record<string, any>,
+    @CurrentUser() user: Actor,
+  ) {
+    return this.reportsService.getScorecardAndLeaderboard(query, user);
+  }
+
+  @Post('targets')
+  upsertTarget(
+    @Body() body: Record<string, any>,
+    @CurrentUser() user: Actor,
+  ) {
+    return this.reportsService.upsertMonthlyTarget(body, user);
   }
 
   @Get('export')
