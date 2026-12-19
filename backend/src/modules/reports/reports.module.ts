@@ -12,6 +12,7 @@ import { Partner } from '../partners/entities/partner.entity';
 import { Product } from '../products/entities/product.entity';
 import { User } from '../users/entities/user.entity';
 import { Visit } from '../visits/entities/visit.entity';
+import { UserMonthlyTarget } from './entities/user-monthly-target.entity';
 import { ReportsController } from './reports.controller';
 import { ReportsService } from './reports.service';
 
@@ -29,6 +30,7 @@ import { ReportsService } from './reports.service';
       Partner,
       LapClaim,
       LapLeave,
+      UserMonthlyTarget,
     ]),
     HierarchyModule,
   ],

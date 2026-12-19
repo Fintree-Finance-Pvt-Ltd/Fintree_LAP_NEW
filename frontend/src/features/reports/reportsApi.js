@@ -10,6 +10,7 @@ const TAB_ENDPOINTS = {
   aging_sla: "/reports/aging-sla",
   claims_leaves: "/reports/claims-leaves",
   team_access: "/reports/team-access",
+  scorecard: "/reports/scorecard",
 };
 
 export const reportsApi = {
@@ -20,6 +21,9 @@ export const reportsApi = {
     const endpoint = TAB_ENDPOINTS[tabId] || TAB_ENDPOINTS.rm_cases;
     return apiClient.get(endpoint, { ...config, params });
   },
+
+  saveMonthlyTarget: (payload = {}) =>
+    apiClient.post("/reports/targets", payload),
 
   exportCsv: (tabId, params = {}) =>
     apiClient.get("/reports/export", {

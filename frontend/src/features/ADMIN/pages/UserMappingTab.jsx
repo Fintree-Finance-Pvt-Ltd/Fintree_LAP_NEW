@@ -313,7 +313,61 @@ export default function UserMappingTab() {
         </div>
 
         <div className="p-4 sm:p-7">
-          <div className="overflow-x-auto rounded-[22px] border border-slate-200">
+          {/* Mobile Cards View */}
+          <div className="space-y-3 md:hidden">
+            {loading ? (
+              <div className="rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+                Loading user permission mapping...
+              </div>
+            ) : apiError ? (
+              <div className="rounded-2xl border border-slate-200 p-8 text-center">
+                <p className="text-sm font-semibold text-red-600">{apiError}</p>
+                <button
+                  type="button"
+                  onClick={() => loadUsers()}
+                  className="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white"
+                >
+                  Try Again
+                </button>
+              </div>
+            ) : users.length > 0 ? (
+              users.map((user) => (
+                <div
+                  key={`um-m-${user.id ?? user.email}`}
+                  className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <strong className="block truncate text-sm font-bold text-slate-800">
+                        {user.name || "-"}
+                      </strong>
+                      <span className="block text-xs font-semibold text-indigo-600">
+                        {user.mobile || "-"}
+                      </span>
+                      {user.email && (
+                        <span className="block truncate text-xs text-slate-500">
+                          {user.email}
+                        </span>
+                      )}
+                    </div>
+                    <span className="shrink-0 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-black text-indigo-700">
+                      {user.permissions.length} perms
+                    </span>
+                  </div>
+                  <div className="text-xs font-semibold text-slate-700">
+                    Role: {user.role || "Not Assigned"}
+                  </div>
+                  <PermissionBadges permissions={user.permissions} />
+                </div>
+              ))
+            ) : (
+              <div className="rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+                No user permission mapping found.
+              </div>
+            )}
+          </div>
+
+          <div className="hidden overflow-x-auto rounded-[22px] border border-slate-200 md:block">
             <table className="w-full min-w-[900px] border-separate border-spacing-0 text-left">
               <thead>
                 <tr className="bg-gradient-to-r from-indigo-50 to-[#f4f5ff]">

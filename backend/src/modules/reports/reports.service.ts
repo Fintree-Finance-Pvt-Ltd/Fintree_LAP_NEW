@@ -1,4 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { RoleCode } from '../../common/enums/role.enum';
@@ -15,6 +19,11 @@ import { Partner } from '../partners/entities/partner.entity';
 import { Product } from '../products/entities/product.entity';
 import { User } from '../users/entities/user.entity';
 import { Visit } from '../visits/entities/visit.entity';
+import { UserMonthlyTarget } from './entities/user-monthly-target.entity';
+import {
+  computeRmScorecardMetrics,
+  parseMonthWindow,
+} from './scorecard.helper';
 import {
   applyApplicationScopeAndFilters,
   buildPaginationMeta,
@@ -53,6 +62,8 @@ export class ReportsService {
     private readonly claimsRepo: Repository<LapClaim>,
     @InjectRepository(LapLeave)
     private readonly leavesRepo: Repository<LapLeave>,
+    @InjectRepository(UserMonthlyTarget)
+    private readonly targetsRepo: Repository<UserMonthlyTarget>,
     private readonly hierarchyService: HierarchyService,
     private readonly dataSource: DataSource,
   ) {}
@@ -1607,6 +1618,363 @@ export class ReportsService {
   }
 
   /**
+   * Tab 10: Weighted RM Scorecard, Leaderboard & Monthly Target Governance
+   */
+  async getScorecardAndLeaderboard(
+    query: Record<string, any> = {},
+    actor?: Actor,
+  ) {
+    const filters = normalizeReportQuery(query);
+    const {
+      month,
+      monthStartDate,
+      monthEndDate,
+      monthStartBound,
+      monthEndBound,
+      expectedWorkingDays,
+    } = parseMonthWindow(query.month);
+
+    const { filteredUsers, targetUserIds } = await this.resolveScopeContext(
+      filters,
+      actor,
+    );
+
+    const activeSalesUsers = filteredUsers.filter((u) => u.isActive);
+    const salesUserIds = activeSalesUsers.map((u) => u.id);
+
+    if (!targetUserIds.length || !salesUserIds.length) {
+      return {
+        success: true,
+        data: {
+          month,
+          expectedWorkingDays,
+          summary: {
+            avgScore: 0,
+            totalRms: 0,
+            flaggedCount: 0,
+            totalTargetLeads: 0,
+            totalAchievedLeads: 0,
+            totalTargetRouted: 0,
+            totalAchievedRouted: 0,
+            totalRoutedVolume: 0,
+            topPerformer: null,
+          },
+          scorecardRows: [],
+        },
+      };
+    }
+
+    const [targetRows, attRows, appRows, visitRows, docRows] = await Promise.all([
+      this.targetsRepo
+        .createQueryBuilder('t')
+        .where('t.user_id IN (:...salesUserIds)', { salesUserIds })
+        .andWhere('t.month = :month', { month })
+        .getMany(),
+
+      this.attendanceRepo
+        .createQueryBuilder('att')
+        .select('att.userId', 'userId')
+        .addSelect('COUNT(DISTINCT att.date)', 'attendanceDays')
+        .addSelect('COUNT(att.id)', 'sessionsCount')
+        .where('att.userId IN (:...salesUserIds)', { salesUserIds })
+        .andWhere('att.date >= :monthStartDate', { monthStartDate })
+        .andWhere('att.date <= :monthEndDate', { monthEndDate })
+        .groupBy('att.userId')
+        .getRawMany(),
+
+      this.applicationsRepo
+        .createQueryBuilder('app')
+        .select('app.createdBy', 'userId')
+        .addSelect('COUNT(app.id)', 'leadsCreated')
+        .addSelect(
+          "SUM(CASE WHEN UPPER(app.status) IN ('BM_PENDING','SUBMITTED_TO_BM','BM_APPROVED','BM_QUERY','BM_REJECTED','REJECTED') THEN 1 ELSE 0 END)",
+          'submittedOrDecided',
+        )
+        .addSelect(
+          "SUM(CASE WHEN UPPER(app.status) = 'BM_QUERY' THEN 1 ELSE 0 END)",
+          'bmQueryCount',
+        )
+        .addSelect(
+          "SUM(CASE WHEN UPPER(app.status) IN ('BM_REJECTED','REJECTED') THEN 1 ELSE 0 END)",
+          'rejectedCount',
+        )
+        .addSelect(
+          "SUM(CASE WHEN UPPER(app.status) = 'BM_APPROVED' AND app.sent_to_partner_id IS NOT NULL THEN 1 ELSE 0 END)",
+          'sentToPartnerCount',
+        )
+        .addSelect(
+          "COALESCE(SUM(CASE WHEN UPPER(app.status) = 'BM_APPROVED' AND app.sent_to_partner_id IS NOT NULL THEN app.requested_amount ELSE 0 END), 0)",
+          'routedVolume',
+        )
+        .addSelect(
+          "SUM(CASE WHEN app.rm_with_customer_photo_url IS NOT NULL AND TRIM(app.rm_with_customer_photo_url) <> '' THEN 1 ELSE 0 END)",
+          'withCustomerPhotoCount',
+        )
+        .where('app.createdBy IN (:...salesUserIds)', { salesUserIds })
+        .andWhere('app.created_at >= :monthStartBound', { monthStartBound })
+        .andWhere('app.created_at <= :monthEndBound', { monthEndBound })
+        .groupBy('app.createdBy')
+        .getRawMany(),
+
+      this.visitsRepo
+        .createQueryBuilder('v')
+        .select('v.createdBy', 'userId')
+        .addSelect('COUNT(v.id)', 'visitsLogged')
+        .where('v.createdBy IN (:...salesUserIds)', { salesUserIds })
+        .andWhere('v.created_at >= :monthStartBound', { monthStartBound })
+        .andWhere('v.created_at <= :monthEndBound', { monthEndBound })
+        .groupBy('v.createdBy')
+        .getRawMany(),
+
+      this.documentsRepo
+        .createQueryBuilder('d')
+        .select('COALESCE(d.uploadedBy, d.createdBy)', 'userId')
+        .addSelect('COUNT(d.id)', 'docsUploaded')
+        .where('COALESCE(d.uploaded_by, d.created_by) IN (:...salesUserIds)', {
+          salesUserIds,
+        })
+        .andWhere('d.created_at >= :monthStartBound', { monthStartBound })
+        .andWhere('d.created_at <= :monthEndBound', { monthEndBound })
+        .groupBy('COALESCE(d.uploaded_by, d.created_by)')
+        .getRawMany(),
+    ]);
+
+    const targetMap = new Map<number, UserMonthlyTarget>();
+    for (const t of targetRows) targetMap.set(Number(t.userId), t);
+
+    const attMap = new Map<number, any>();
+    for (const r of attRows) attMap.set(Number(r.userId), r);
+
+    const appMap = new Map<number, any>();
+    for (const r of appRows) appMap.set(Number(r.userId), r);
+
+    const visitMap = new Map<number, any>();
+    for (const r of visitRows) visitMap.set(Number(r.userId), r);
+
+    const docMap = new Map<number, any>();
+    for (const r of docRows) docMap.set(Number(r.userId), r);
+
+    const searchLower = filters.search.toLowerCase();
+    const candidateUsers = searchLower
+      ? activeSalesUsers.filter(
+          (u) =>
+            u.name.toLowerCase().includes(searchLower) ||
+            u.mobile.toLowerCase().includes(searchLower) ||
+            u.hubName.toLowerCase().includes(searchLower) ||
+            u.spokeName.toLowerCase().includes(searchLower),
+        )
+      : activeSalesUsers;
+
+    const rawRows = candidateUsers.map((u) => {
+      const target = targetMap.get(u.id);
+      const att = attMap.get(u.id);
+      const app = appMap.get(u.id);
+      const vis = visitMap.get(u.id);
+      const doc = docMap.get(u.id);
+
+      const targetLeads = target ? Number(target.targetLeads) : 15;
+      const targetPartnerRouted = target
+        ? Number(target.targetPartnerRouted)
+        : 5;
+      const targetVolume = target ? Number(target.targetVolume) : 5000000;
+
+      const attendanceDays = Number(att?.attendanceDays || 0);
+      const sessionsCount = Number(att?.sessionsCount || 0);
+      const leadsCreated = Number(app?.leadsCreated || 0);
+      const visitsLogged = Number(vis?.visitsLogged || 0);
+      const docsUploaded = Number(doc?.docsUploaded || 0);
+      const withCustomerPhotoCount = Number(app?.withCustomerPhotoCount || 0);
+      const submittedOrDecided = Number(app?.submittedOrDecided || 0);
+      const bmQueryCount = Number(app?.bmQueryCount || 0);
+      const rejectedCount = Number(app?.rejectedCount || 0);
+      const sentToPartnerCount = Number(app?.sentToPartnerCount || 0);
+      const routedVolume = Number(app?.routedVolume || 0);
+
+      const metrics = computeRmScorecardMetrics({
+        attendanceDays,
+        leadsCreated,
+        visitsLogged,
+        docsUploaded,
+        withCustomerPhotoCount,
+        submittedOrDecided,
+        bmQueryCount,
+        rejectedCount,
+        sentToPartnerCount,
+        routedVolume,
+        targetLeads,
+        targetPartnerRouted,
+        targetVolume,
+        targetWorkingDays: expectedWorkingDays,
+      });
+
+      return {
+        userId: u.id,
+        name: u.name,
+        mobile: u.mobile,
+        roles: u.roles,
+        hubName: u.hubName,
+        spokeName: u.spokeName,
+        managerName: u.managerName,
+        hasCustomTarget: Boolean(target),
+        targetLeads,
+        targetPartnerRouted,
+        targetVolume,
+        attendanceDays,
+        sessionsCount,
+        leadsCreated,
+        visitsLogged,
+        docsUploaded,
+        withCustomerPhotoCount,
+        submittedOrDecided,
+        bmQueryCount,
+        rejectedCount,
+        sentToPartnerCount,
+        routedVolume,
+        ...metrics,
+      };
+    });
+
+    rawRows.sort(
+      (a, b) =>
+        b.totalScore - a.totalScore ||
+        b.sentToPartnerCount - a.sentToPartnerCount ||
+        b.routedVolume - a.routedVolume ||
+        b.leadsCreated - a.leadsCreated,
+    );
+
+    const scorecardRows = rawRows.map((row, idx) => ({
+      rank: idx + 1,
+      ...row,
+    }));
+
+    const totalRms = scorecardRows.length;
+    const avgScore = totalRms
+      ? Math.round(
+          scorecardRows.reduce((sum, r) => sum + r.totalScore, 0) / totalRms,
+        )
+      : 0;
+    const flaggedCount = scorecardRows.filter((r) => r.alerts.length > 0).length;
+    const totalTargetLeads = scorecardRows.reduce(
+      (sum, r) => sum + r.targetLeads,
+      0,
+    );
+    const totalAchievedLeads = scorecardRows.reduce(
+      (sum, r) => sum + r.leadsCreated,
+      0,
+    );
+    const totalTargetRouted = scorecardRows.reduce(
+      (sum, r) => sum + r.targetPartnerRouted,
+      0,
+    );
+    const totalAchievedRouted = scorecardRows.reduce(
+      (sum, r) => sum + r.sentToPartnerCount,
+      0,
+    );
+    const totalRoutedVolume = scorecardRows.reduce(
+      (sum, r) => sum + r.routedVolume,
+      0,
+    );
+
+    return {
+      success: true,
+      data: {
+        month,
+        expectedWorkingDays,
+        summary: {
+          avgScore,
+          totalRms,
+          flaggedCount,
+          totalTargetLeads,
+          totalAchievedLeads,
+          totalTargetRouted,
+          totalAchievedRouted,
+          totalRoutedVolume,
+          topPerformer: scorecardRows[0]
+            ? {
+                userId: scorecardRows[0].userId,
+                name: scorecardRows[0].name,
+                totalScore: scorecardRows[0].totalScore,
+                sentToPartnerCount: scorecardRows[0].sentToPartnerCount,
+                badges: scorecardRows[0].badges,
+              }
+            : null,
+        },
+        scorecardRows,
+      },
+    };
+  }
+
+  /**
+   * Assign or update monthly targets for an RM / user.
+   */
+  async upsertMonthlyTarget(body: Record<string, any>, actor?: Actor) {
+    const roles = (actor?.roles ?? []).map((r) => String(r).toUpperCase());
+    const allowedManagers = new Set<string>([
+      RoleCode.ADMIN,
+      RoleCode.BM,
+      RoleCode.CLUSTER_MANAGER,
+      RoleCode.STATE_HEAD,
+    ]);
+    const canManageTargets = roles.some((r) => allowedManagers.has(r));
+    if (!canManageTargets) {
+      throw new ForbiddenException(
+        'Only Admin, BM, Cluster Manager, or State Head can set monthly targets.',
+      );
+    }
+
+    const userId = Number(body?.userId);
+    if (!Number.isInteger(userId) || userId <= 0) {
+      throw new BadRequestException('Valid userId is required.');
+    }
+
+    const { month } = parseMonthWindow(body?.month);
+    const targetLeads = Math.max(
+      1,
+      Math.min(500, Math.round(Number(body?.targetLeads ?? 15) || 15)),
+    );
+    const targetPartnerRouted = Math.max(
+      1,
+      Math.min(200, Math.round(Number(body?.targetPartnerRouted ?? 5) || 5)),
+    );
+    const targetVolumeNum = Math.max(
+      0,
+      Number(body?.targetVolume ?? 5000000) || 0,
+    );
+
+    const visibleUserIds = await this.getVisibleSalesUserIds(actor);
+    if (visibleUserIds && !visibleUserIds.includes(userId)) {
+      throw new ForbiddenException(
+        'You cannot modify monthly targets outside your team hierarchy.',
+      );
+    }
+
+    const existing = await this.targetsRepo.findOne({
+      where: { userId, month },
+    });
+
+    const record = existing ?? this.targetsRepo.create({ userId, month });
+    record.targetLeads = targetLeads;
+    record.targetPartnerRouted = targetPartnerRouted;
+    record.targetVolume = targetVolumeNum.toFixed(2);
+    record.updatedBy = actor?.id ? Number(actor.id) : null;
+
+    const saved = await this.targetsRepo.save(record);
+
+    return {
+      success: true,
+      message: `Monthly target for ${month} saved.`,
+      data: {
+        id: Number(saved.id),
+        userId: Number(saved.userId),
+        month: saved.month,
+        targetLeads: Number(saved.targetLeads),
+        targetPartnerRouted: Number(saved.targetPartnerRouted),
+        targetVolume: Number(saved.targetVolume),
+      },
+    };
+  }
+
+  /**
    * Server-side CSV Export for full filtered datasets (capped at 5,000 rows safely).
    */
   async exportReportCsv(
@@ -1846,6 +2214,58 @@ export class ReportsService {
         filename: `team-user-access-${suffix}.csv`,
         csv: serializeCsv(
           ['User', 'Mobile', 'Roles', 'Assigned Products', 'Hub', 'Spoke', 'Reporting Manager', 'Active', 'Lock Status', '30d Inactive', 'Last Activity'],
+          rows,
+        ),
+      };
+    }
+
+    if (safeTab === 'scorecard') {
+      const res = await this.getScorecardAndLeaderboard(exportQuery, actor);
+      const rows = (res.data.scorecardRows || []).map((r: any) => [
+        r.rank,
+        r.name,
+        r.mobile,
+        r.hubName,
+        r.spokeName,
+        r.attendanceDays,
+        r.leadsCreated,
+        r.targetLeads,
+        r.visitsLogged,
+        r.sentToPartnerCount,
+        r.targetPartnerRouted,
+        r.routedVolume,
+        r.targetVolume,
+        r.effortScore,
+        r.qualityScore,
+        r.conversionScore,
+        r.totalScore,
+        (r.badges || []).join('; '),
+        (r.alerts || []).join('; '),
+      ]);
+      return {
+        filename: `rm-scorecard-${res.data.month || 'current'}.csv`,
+        csv: serializeCsv(
+          [
+            'Rank',
+            'Name',
+            'Mobile',
+            'Hub',
+            'Spoke',
+            'Attendance Days',
+            'Leads Created',
+            'Target Leads',
+            'Visits Logged',
+            'Sent To Partner',
+            'Target Partner Routed',
+            'Routed Volume INR',
+            'Target Volume INR',
+            'Effort /30',
+            'Quality /35',
+            'Conversion /35',
+            'Total Score /100',
+            'Badges',
+            'Governance Alerts',
+          ],
           rows,
         ),
       };

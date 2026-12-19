@@ -2,19 +2,24 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import {
   FaArrowRight,
+  FaAward,
   FaBriefcase,
   FaCalendarAlt,
   FaChevronLeft,
   FaChevronRight,
   FaClock,
+  FaExclamationTriangle,
   FaFileInvoiceDollar,
+  FaPhone,
   FaPlus,
   FaSearch,
-  FaUser
+  FaUser,
+  FaWhatsapp,
 } from "react-icons/fa";
 import { Link } from "react-router-dom";
 
 import { useAuth } from "../../../hooks/useAuth.js";
+import { buildPendingDocsWhatsAppUrl } from "../../../utils/actionUtils.js";
 import { rmApi } from "../rmApi.js";
 import { displayStage, formatCurrency, statusClass, workflowSteps } from "../rmUtils.js";
 
@@ -35,6 +40,7 @@ export default function RMDashboard() {
   const [searchTerm, setSearchTerm] = useState("");
   const [page, setPage] = useState(1);
   const [activeCaseId, setActiveCaseId] = useState(null);
+  const [actionBucket, setActionBucket] = useState("bmQueries");
 
   // Core Dashboard Metrics Analytics
   const dashboard = useQuery({ 
@@ -156,6 +162,221 @@ export default function RMDashboard() {
         })}
       </div>
 
+      {/* My Monthly Target & Scorecard Strip */}
+      {stats.myScorecard && (
+        <div className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
+          <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-base font-bold text-slate-900">
+                  My Monthly Scorecard ({stats.myScorecard.month})
+                </h3>
+                <span className="inline-flex items-center rounded-lg bg-blue-50 px-2.5 py-0.5 text-xs font-extrabold text-blue-700 tabular-nums">
+                  {stats.myScorecard.totalScore}/100 Score
+                </span>
+                {stats.myScorecard.badges?.map((b) => (
+                  <span
+                    key={b}
+                    className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800"
+                  >
+                    <FaAward size={10} /> {b}
+                  </span>
+                ))}
+              </div>
+              <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                Effort {stats.myScorecard.effortScore}/30 • Quality {stats.myScorecard.qualityScore}/35 • Partner Conversion {stats.myScorecard.conversionScore}/35
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-center text-xs tabular-nums sm:gap-3">
+              <div className="rounded-xl bg-slate-50 px-3 py-2">
+                <div className="text-[10px] font-semibold text-slate-500">Leads / Target</div>
+                <div className="font-bold text-slate-900">
+                  {stats.myScorecard.leadsCreated}/{stats.myScorecard.targetLeads}
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 px-3 py-2">
+                <div className="text-[10px] font-semibold text-slate-500">Routed / Target</div>
+                <div className="font-bold text-emerald-700">
+                  {stats.myScorecard.sentToPartnerCount}/{stats.myScorecard.targetPartnerRouted}
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 px-3 py-2">
+                <div className="text-[10px] font-semibold text-slate-500">Attendance</div>
+                <div className="font-bold text-blue-700">
+                  {stats.myScorecard.attendanceDays}d
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <div className="mb-1 flex justify-between text-xs font-medium text-slate-600 tabular-nums">
+                <span>Monthly Leads Progress</span>
+                <span>{stats.myScorecard.leadsAchievementPct}%</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="h-full rounded-full bg-blue-600 transition-all"
+                  style={{ width: `${Math.min(100, stats.myScorecard.leadsAchievementPct || 0)}%` }}
+                />
+              </div>
+            </div>
+            <div>
+              <div className="mb-1 flex justify-between text-xs font-medium text-slate-600 tabular-nums">
+                <span>Partner Routed Progress</span>
+                <span>{stats.myScorecard.routedAchievementPct}%</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="h-full rounded-full bg-emerald-600 transition-all"
+                  style={{ width: `${Math.min(100, stats.myScorecard.routedAchievementPct || 0)}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {stats.myScorecard.alerts?.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {stats.myScorecard.alerts.map((alertText) => (
+                <span
+                  key={alertText}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800"
+                >
+                  <FaExclamationTriangle size={11} /> {alertText}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Today's Action Plan (BM Queries / Follow-ups Due / Almost Ready Leads) */}
+      {stats.todayActions && (
+        <div className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
+          <div className="flex flex-col gap-3 border-b border-slate-100 pb-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Today&apos;s Action Queue
+              </h3>
+              <p className="text-xs text-slate-500">
+                Priority leads requiring your follow-up, missing documents, or BM query fixes right now.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { key: "bmQueries", label: `BM Queries (${stats.todayActions.bmQueries?.length || 0})` },
+                { key: "followUpsDue", label: `Follow-ups Due (${stats.todayActions.followUpsDue?.length || 0})` },
+                { key: "almostReadyLeads", label: `In Progress (${stats.todayActions.almostReadyLeads?.length || 0})` },
+              ].map((b) => (
+                <button
+                  key={b.key}
+                  type="button"
+                  onClick={() => setActionBucket(b.key)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    actionBucket === b.key
+                      ? "bg-blue-600 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {b.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+            {(stats.todayActions[actionBucket] || []).length === 0 ? (
+              <div className="col-span-full rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
+                All clear in this queue. Great job staying on top of your leads!
+              </div>
+            ) : (
+              (stats.todayActions[actionBucket] || []).map((item) => {
+                const waUrl = buildPendingDocsWhatsAppUrl({
+                  mobile: item.mobile,
+                  customerName: item.customerName,
+                  applicationNumber: item.applicationNumber,
+                  missingItems: item.missingItems,
+                  bmRemarks: actionBucket === "bmQueries" ? item.bmRemarks : "",
+                });
+                const phoneDigits = String(item.mobile || "").replace(/\D/g, "");
+                return (
+                  <div
+                    key={`action-${actionBucket}-${item.id}`}
+                    className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/50 p-4"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-bold text-blue-700">
+                            {item.applicationNumber}
+                          </span>
+                          <p className="text-sm font-bold text-slate-900">
+                            {item.customerName}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {item.productName} • {formatCurrency(item.requestedAmount)}
+                          </p>
+                        </div>
+                        <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${statusClass(item.status)}`}>
+                          {item.status}
+                        </span>
+                      </div>
+
+                      {item.bmRemarks && actionBucket === "bmQueries" && (
+                        <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
+                          <strong>BM Query:</strong> {item.bmRemarks}
+                        </p>
+                      )}
+
+                      {item.nextFollowUpDate && actionBucket === "followUpsDue" && (
+                        <p className="text-xs font-semibold text-rose-600">
+                          Follow-up Date: {item.nextFollowUpDate} {item.isOverdue ? "(Overdue)" : "(Due Today)"}
+                        </p>
+                      )}
+
+                      {item.missingItems?.length > 0 && (
+                        <p className="text-[11px] text-slate-600">
+                          Pending: <span className="font-medium">{item.missingItems.join(" • ")}</span>
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {phoneDigits.length >= 10 && (
+                        <a
+                          href={`tel:${phoneDigits}`}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <FaPhone size={10} className="text-blue-600" /> Call
+                        </a>
+                      )}
+                      {waUrl && (
+                        <a
+                          href={waUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+                        >
+                          <FaWhatsapp size={12} /> WhatsApp Docs
+                        </a>
+                      )}
+                      <Link
+                        to={`/applications/${item.id}`}
+                        className="ml-auto inline-flex h-8 items-center gap-1 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800"
+                      >
+                        Open Lead <FaArrowRight size={9} />
+                      </Link>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Workflow Progress Tracker */}
       <div className="rounded-2xl border border-slate-200/60 bg-white p-6 shadow-sm">
         <div className="mb-4 flex items-center justify-between">
@@ -232,7 +453,67 @@ export default function RMDashboard() {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Card View */}
+          <div className="space-y-3 md:hidden">
+            {applications.isLoading ? (
+              Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="h-24 animate-pulse rounded-xl bg-slate-100" />
+              ))
+            ) : cases.length ? (
+              cases.map((item) => {
+                const isSelected = selectedCase?.id === item.id;
+                return (
+                  <div
+                    key={`rm-case-m-${item.id}`}
+                    onClick={() => setActiveCaseId(item.id)}
+                    className={`rounded-xl border p-4 transition-all ${
+                      isSelected
+                        ? "border-blue-300 bg-blue-50/60"
+                        : "border-slate-200 bg-slate-50/50"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className={`text-xs font-bold ${isSelected ? "text-blue-600" : "text-slate-900"}`}>
+                          {item.applicationNumber}
+                        </span>
+                        <p className="truncate text-sm font-semibold text-slate-900">
+                          {item.customerName}
+                        </p>
+                      </div>
+                      <span className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${statusClass(item.status)}`}>
+                        {item.status}
+                      </span>
+                    </div>
+                    <div className="mt-2.5 flex items-center justify-between text-xs text-slate-600">
+                      <span className="font-bold text-slate-900 tabular-nums">
+                        {formatCurrency(item.requestedAmount)}
+                      </span>
+                      <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 border border-slate-200">
+                        {displayStage(item.stage)}
+                      </span>
+                    </div>
+                    <div className="mt-3 flex justify-end">
+                      <Link
+                        to={`/applications/${item.id}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800"
+                      >
+                        Open Case <FaArrowRight size={9} />
+                      </Link>
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-sm text-slate-400">
+                No operational cases found matching criteria.
+              </div>
+            )}
+          </div>
+
+          {/* Desktop Table View */}
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full border-collapse text-left">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-400">

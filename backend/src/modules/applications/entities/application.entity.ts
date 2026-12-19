@@ -127,6 +127,25 @@ export class Application {
   @Column({ name: "partner_remarks", type: "text", nullable: true })
   partnerRemarks?: string | null;
 
+  @Column({
+    name: "partner_outcome",
+    type: "varchar",
+    length: 30,
+    nullable: true,
+  })
+  partnerOutcome?: string | null;
+
+  @Column({ name: "partner_outcome_notes", type: "text", nullable: true })
+  partnerOutcomeNotes?: string | null;
+
+  @Column({
+    name: "partner_outcome_updated_at",
+    type: "datetime",
+    precision: 6,
+    nullable: true,
+  })
+  partnerOutcomeUpdatedAt?: Date | null;
+
   @Column({ name: "bm_remarks", type: "text", nullable: true })
   bmRemarks?: string | null;
 

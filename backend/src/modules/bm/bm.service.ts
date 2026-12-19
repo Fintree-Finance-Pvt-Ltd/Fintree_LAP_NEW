@@ -16,6 +16,7 @@ import { Application } from "../applications/entities/application.entity";
 import { AuditLog } from "../audit/entities/audit-log.entity";
 import { HierarchyService } from "../hierarchy/hierarchy.service";
 import { Partner, PartnerStatus } from "../partners/entities/partner.entity";
+import { calculateHaversineKm } from "../reports/scorecard.helper";
 import { WorkflowHistory } from "../workflow/entities/workflow-history.entity";
 import { WorkflowTransitionService } from "../workflow/workflow-transition.service";
 
@@ -205,6 +206,9 @@ export class BmReviewsService implements OnModuleInit {
             a.sent_to_partner_id AS sentToPartnerId,
             a.sent_to_partner_at AS sentToPartnerAt,
             a.partner_remarks AS partnerRemarks,
+            a.partner_outcome AS partnerOutcome,
+            a.partner_outcome_notes AS partnerOutcomeNotes,
+            a.partner_outcome_updated_at AS partnerOutcomeUpdatedAt,
             a.bm_remarks AS bmRemarks,
             a.bm_decided_at AS bmDecidedAt,
             a.created_at AS createdAt,
@@ -258,6 +262,9 @@ export class BmReviewsService implements OnModuleInit {
         sentToPartnerCode: row.sentToPartnerCode ?? null,
         sentToPartnerAt: row.sentToPartnerAt ?? null,
         partnerRemarks: row.partnerRemarks ?? null,
+        partnerOutcome: row.partnerOutcome ?? "PENDING",
+        partnerOutcomeNotes: row.partnerOutcomeNotes ?? null,
+        partnerOutcomeUpdatedAt: row.partnerOutcomeUpdatedAt ?? null,
         bmRemarks: row.bmRemarks ?? null,
         bmDecidedAt: row.bmDecidedAt ?? null,
         rmName: row.rmName ?? null,
@@ -398,6 +405,9 @@ export class BmReviewsService implements OnModuleInit {
             a.sent_to_partner_id AS sentToPartnerId,
             a.sent_to_partner_at AS sentToPartnerAt,
             a.partner_remarks AS partnerRemarks,
+            a.partner_outcome AS partnerOutcome,
+            a.partner_outcome_notes AS partnerOutcomeNotes,
+            a.partner_outcome_updated_at AS partnerOutcomeUpdatedAt,
             a.bm_remarks AS bmRemarks,
             a.bm_decided_at AS bmDecidedAt,
             a.created_at AS createdAt,
@@ -448,6 +458,9 @@ export class BmReviewsService implements OnModuleInit {
         sentToPartnerCode: row.sentToPartnerCode ?? null,
         sentToPartnerAt: row.sentToPartnerAt ?? null,
         partnerRemarks: row.partnerRemarks ?? null,
+        partnerOutcome: row.partnerOutcome ?? "PENDING",
+        partnerOutcomeNotes: row.partnerOutcomeNotes ?? null,
+        partnerOutcomeUpdatedAt: row.partnerOutcomeUpdatedAt ?? null,
         bmRemarks: row.bmRemarks ?? null,
         bmDecidedAt: row.bmDecidedAt ?? null,
         rmName: row.rmName ?? null,
@@ -879,13 +892,21 @@ export class BmReviewsService implements OnModuleInit {
           a.sent_to_partner_id AS sentToPartnerId,
           a.sent_to_partner_at AS sentToPartnerAt,
           a.partner_remarks AS partnerRemarks,
+          a.partner_outcome AS partnerOutcome,
+          a.partner_outcome_notes AS partnerOutcomeNotes,
+          a.partner_outcome_updated_at AS partnerOutcomeUpdatedAt,
           a.bm_remarks AS bmRemarks,
           a.bm_decided_at AS bmDecidedAt,
+          a.rm_with_customer_photo_url AS rmWithCustomerPhotoUrl,
+          a.rm_with_customer_photo_at AS rmWithCustomerPhotoAt,
+          a.rm_with_customer_lat AS rmWithCustomerLat,
+          a.rm_with_customer_lng AS rmWithCustomerLng,
           a.created_at AS applicationCreatedAt,
           a.updated_at AS applicationUpdatedAt,
 
           rm.name AS rmName,
           rm.mobile AS rmMobile,
+          rm.selfie_url AS rmSelfieUrl,
           p.name AS productName,
           p.code AS productCode,
           pt.name AS sentToPartnerName,
@@ -1056,6 +1077,40 @@ export class BmReviewsService implements OnModuleInit {
       const isBmQuery = statusUpper === "BM_QUERY";
       const hasVisitsOrDocs = visitRows.length > 0 || documentRows.length > 0;
 
+      const visitWithCoords = visitRows.find(
+        (v: Record<string, any>) =>
+          v.latitude !== null &&
+          v.latitude !== undefined &&
+          v.longitude !== null &&
+          v.longitude !== undefined,
+      );
+      const geoDistanceKm = calculateHaversineKm(
+        row.rmWithCustomerLat,
+        row.rmWithCustomerLng,
+        visitWithCoords?.latitude,
+        visitWithCoords?.longitude,
+      );
+      const geoCheck =
+        geoDistanceKm !== null
+          ? {
+              distanceKm: geoDistanceKm,
+              isConsistent: geoDistanceKm <= 15,
+              status: geoDistanceKm <= 15 ? "VERIFIED" : "WARNING",
+              visitLat: Number(visitWithCoords.latitude),
+              visitLng: Number(visitWithCoords.longitude),
+              selfieLat: Number(row.rmWithCustomerLat),
+              selfieLng: Number(row.rmWithCustomerLng),
+            }
+          : {
+              distanceKm: null,
+              isConsistent: null,
+              status: "UNAVAILABLE",
+              visitLat: visitWithCoords?.latitude ? Number(visitWithCoords.latitude) : null,
+              visitLng: visitWithCoords?.longitude ? Number(visitWithCoords.longitude) : null,
+              selfieLat: row.rmWithCustomerLat ? Number(row.rmWithCustomerLat) : null,
+              selfieLng: row.rmWithCustomerLng ? Number(row.rmWithCustomerLng) : null,
+            };
+
       return {
         application: {
           id: Number(row.id),
@@ -1086,8 +1141,24 @@ export class BmReviewsService implements OnModuleInit {
           sentToPartnerCode: row.sentToPartnerCode ?? null,
           sentToPartnerAt: row.sentToPartnerAt ?? null,
           partnerRemarks: row.partnerRemarks ?? null,
+          partnerOutcome: row.partnerOutcome ?? "PENDING",
+          partnerOutcomeNotes: row.partnerOutcomeNotes ?? null,
+          partnerOutcomeUpdatedAt: row.partnerOutcomeUpdatedAt ?? null,
           bmRemarks: row.bmRemarks ?? "",
           bmDecidedAt: row.bmDecidedAt ?? null,
+        },
+
+        verificationMedia: {
+          rmWithCustomerPhotoUrl: row.rmWithCustomerPhotoUrl ?? null,
+          rmWithCustomerPhotoAt: row.rmWithCustomerPhotoAt ?? null,
+          rmWithCustomerLat: row.rmWithCustomerLat
+            ? Number(row.rmWithCustomerLat)
+            : null,
+          rmWithCustomerLng: row.rmWithCustomerLng
+            ? Number(row.rmWithCustomerLng)
+            : null,
+          rmSelfieUrl: row.rmSelfieUrl ?? null,
+          geoCheck,
         },
 
         activePartners: activePartnerRows.map((pt: Record<string, any>) => ({

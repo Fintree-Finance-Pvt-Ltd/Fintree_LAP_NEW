@@ -2132,7 +2132,78 @@ const getUploadedChecklistDocument = (
             </span>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Uploaded Documents Cards */}
+          <div className="divide-y divide-slate-100 md:hidden">
+            {documentsQuery.isLoading ? (
+              <div className="p-6 text-center text-xs text-slate-400">
+                Loading documents...
+              </div>
+            ) : uploadedDocuments.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-400">
+                No documents uploaded yet.
+              </div>
+            ) : (
+              uploadedDocuments.map((document) => {
+                const documentUrl = getUploadUrl(document);
+                const documentName = getDocumentName(document);
+                const documentType = getDocumentType(document);
+                const fileName = getFileName(document);
+                const documentSource = getDocumentSource(document);
+
+                return (
+                  <div key={`doc-m-${document.id}`} className="flex items-start justify-between gap-3 p-4">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                        {documentUrl && isImageDocument(document) ? (
+                          <img
+                            src={documentUrl}
+                            alt={documentName || "Document"}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <span className="text-[10px] font-extrabold text-slate-400">
+                            PDF
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0 space-y-1">
+                        <p className="truncate text-xs font-black text-slate-900">
+                          {documentName || documentLabels[documentType] || "-"}
+                        </p>
+                        <p className="truncate text-[11px] text-slate-500">
+                          {fileName || "-"}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                            {documentType || "-"}
+                          </span>
+                          <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-600">
+                            {documentSource}
+                          </span>
+                          <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-600">
+                            {document.status || "UPLOADED"}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {documentUrl && (
+                      <button
+                        type="button"
+                        onClick={() => handleViewUploadedDocument(document)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-600 hover:bg-blue-100"
+                      >
+                        <FaEye size={11} />
+                        View
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full border-collapse text-left">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-400">

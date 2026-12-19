@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   FileText,
   MapPin,
+  MessageCircle,
   Phone,
   ShieldCheck,
   Users,
@@ -27,6 +28,10 @@ import { buildWorkflowTimeline } from "../../rm/rmUtils.js";
 import { useAuth } from "../../../hooks/useAuth.js";
 import { getDocumentUrl } from "../../../utils/fileUrl.js";
 import { getLastKnownCoords } from "../../../utils/geoUtils.js";
+import {
+  buildPendingDocsWhatsAppUrl,
+  calcHaversineKm,
+} from "../../../utils/actionUtils.js";
 
 const unwrapPayload = (response) => {
   if (response?.data?.data !== undefined) {
@@ -433,6 +438,36 @@ export default function ApplicationDetailsPage() {
     businessName: application.businessName,
   };
 
+  const geoRefPoint =
+    fieldVisits.find((v) => v?.latitude && v?.longitude) ||
+    geoLocations.find((g) => g?.latitude && g?.longitude) ||
+    null;
+
+  const geoConsistencyKm = calcHaversineKm(
+    application.rmWithCustomerLat,
+    application.rmWithCustomerLng,
+    geoRefPoint?.latitude,
+    geoRefPoint?.longitude,
+  );
+
+  const missingDocHints = [];
+  if (!application.rmWithCustomerPhotoUrl) {
+    missingDocHints.push("RM + Customer Live Verification Photo");
+  }
+  if (fieldVisits.length === 0) {
+    missingDocHints.push("Field Visit Inspection");
+  }
+  if (documents.length < 4) {
+    missingDocHints.push("Pending KYC, Bank Statement & Property Documents");
+  }
+  const whatsappDocsUrl = buildPendingDocsWhatsAppUrl({
+    mobile: applicant.mobile,
+    customerName: applicant.name,
+    applicationNumber: application.applicationNumber,
+    missingItems: missingDocHints,
+    bmRemarks: appStatusUpper === "BM_QUERY" ? application.bmRemarks : "",
+  });
+
   return (
     <div className="space-y-4 text-slate-800 sm:space-y-6">
       <div className="mx-auto max-w-[1600px] space-y-4 sm:space-y-6">
@@ -537,7 +572,7 @@ export default function ApplicationDetailsPage() {
                 </div>
               )}
 
-              {(canSubmitToBm || canBmReview) && (
+              {(canSubmitToBm || canBmReview || whatsappDocsUrl) && (
                 <div className="mt-2 flex flex-wrap items-center gap-3">
                   {canSubmitToBm && appStageUpper === "RM" && (
                     <button
@@ -551,6 +586,18 @@ export default function ApplicationDetailsPage() {
                     >
                       {submitToBm.isPending ? "Submitting..." : "Submit to BM"}
                     </button>
+                  )}
+
+                  {whatsappDocsUrl && (
+                    <a
+                      href={whatsappDocsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      WhatsApp Docs Reminder
+                    </a>
                   )}
 
                   {canBmReview &&
@@ -615,6 +662,20 @@ export default function ApplicationDetailsPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {geoConsistencyKm !== null && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold tabular-nums ${
+                    geoConsistencyKm <= 15
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-amber-200 bg-amber-50 text-amber-800"
+                  }`}
+                >
+                  <MapPin className="h-3.5 w-3.5" />
+                  {geoConsistencyKm <= 15
+                    ? `Same Area Verified (${geoConsistencyKm} km)`
+                    : `Location Gap (${geoConsistencyKm} km)`}
+                </span>
+              )}
               {(application.creator?.selfieUrl || application.rmWithCustomerPhotoUrl) && (
                 <button
                   type="button"

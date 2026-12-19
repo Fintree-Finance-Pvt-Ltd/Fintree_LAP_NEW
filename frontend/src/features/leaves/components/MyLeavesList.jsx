@@ -185,9 +185,11 @@ export default function MyLeavesList({
               </button>
             )}
           </div>
-        ) : viewMode === "table" ? (
-          /* Full-Width Professional Table View */
-          <div className="overflow-x-auto">
+        ) : (
+          <>
+          {/* Full-Width Professional Table View (Desktop >= md when viewMode === "table") */}
+          {viewMode === "table" && (
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
@@ -323,9 +325,10 @@ export default function MyLeavesList({
               </tbody>
             </table>
           </div>
-        ) : (
-          /* Multi-Column Card Grid View */
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 p-4 sm:p-5">
+          )}
+
+          {/* Multi-Column Card Grid View (always visible on mobile < md) */}
+          <div className={`${viewMode === "cards" ? "grid" : "grid md:hidden"} grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 p-4 sm:p-5`}>
             {filteredLeaves.map((leave) => {
               const typeConfig = LEAVE_TYPE_LABELS[leave.leaveType] || {
                 label: leave.leaveType,
@@ -418,6 +421,7 @@ export default function MyLeavesList({
               );
             })}
           </div>
+          </>
         )}
       </div>
     </div>

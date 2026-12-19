@@ -20,6 +20,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "react-toastify";
 
 import { apiClient } from "../../../services/apiClient.js";
+import VoiceNoteButton from "../../../components/common/VoiceNoteButton.jsx";
 import { bmApi } from "../bmApi.js";
 
 const QUEUE_TABS = [
@@ -152,6 +153,7 @@ export default function BMReview() {
   const [bankSummary, setBankSummary] = useState({});
   const [rmRecommendation, setRmRecommendation] = useState({});
   const [partnerRouting, setPartnerRouting] = useState({});
+  const [verificationMedia, setVerificationMedia] = useState({});
   const [activePartners, setActivePartners] = useState([]);
   const [documents, setDocuments] = useState([]);
   const [visits, setVisits] = useState([]);
@@ -224,6 +226,7 @@ export default function BMReview() {
         setBankSummary(payload?.bankSummary ?? {});
         setRmRecommendation(payload?.rmRecommendation ?? {});
         setPartnerRouting(payload?.partnerRouting ?? {});
+        setVerificationMedia(payload?.verificationMedia ?? {});
         setActivePartners(Array.isArray(payload?.activePartners) ? payload.activePartners : []);
         setDocuments(Array.isArray(payload?.documents) ? payload.documents : []);
         setVisits(Array.isArray(payload?.visits) ? payload.visits : []);
@@ -727,6 +730,16 @@ export default function BMReview() {
                   <FaHandshake size={11} /> Partner: {partnerRouting.sentToPartnerName}
                 </span>
               )}
+              {verificationMedia?.geoCheck?.status === "VERIFIED" && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                  <FaMapMarkerAlt size={10} /> Same Area Verified ({verificationMedia.geoCheck.distanceKm} km)
+                </span>
+              )}
+              {verificationMedia?.geoCheck?.status === "WARNING" && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                  <FaExclamationTriangle size={10} /> Location Gap ({verificationMedia.geoCheck.distanceKm} km)
+                </span>
+              )}
             </div>
             <p className="mt-1 text-xs text-slate-500">
               Applicant: <strong className="text-slate-700">{application?.customerName || "—"}</strong> •
@@ -908,6 +921,71 @@ export default function BMReview() {
               </div>
             </div>
           </div>
+
+          {(verificationMedia?.rmSelfieUrl || verificationMedia?.rmWithCustomerPhotoUrl) && (
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:col-span-2">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Employee Identity &amp; Field Geo-Consistency
+                </h3>
+                {verificationMedia?.geoCheck?.status === "VERIFIED" && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                    <FaMapMarkerAlt size={10} /> GPS Consistent ({verificationMedia.geoCheck.distanceKm} km apart)
+                  </span>
+                )}
+                {verificationMedia?.geoCheck?.status === "WARNING" && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                    <FaExclamationTriangle size={10} /> Review Location Gap ({verificationMedia.geoCheck.distanceKm} km apart)
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="flex items-center gap-3 rounded-lg border border-slate-100 bg-slate-50/70 p-3">
+                  {verificationMedia?.rmSelfieUrl ? (
+                    <img
+                      src={resolveUploadUrl(verificationMedia.rmSelfieUrl)}
+                      alt="Registered RM Selfie"
+                      className="h-20 w-20 rounded-xl border border-slate-200 object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-20 w-20 items-center justify-center rounded-xl border border-slate-200 bg-white text-[11px] text-slate-400">
+                      No Selfie
+                    </div>
+                  )}
+                  <div className="text-xs">
+                    <p className="font-bold text-slate-900">{application?.rmName || "RM"}</p>
+                    <p className="text-slate-500">Registered Employee Selfie</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 rounded-lg border border-slate-100 bg-slate-50/70 p-3">
+                  {verificationMedia?.rmWithCustomerPhotoUrl ? (
+                    <img
+                      src={resolveUploadUrl(verificationMedia.rmWithCustomerPhotoUrl)}
+                      alt="RM with Customer"
+                      className="h-20 w-20 rounded-xl border border-slate-200 object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-20 w-20 items-center justify-center rounded-xl border border-slate-200 bg-white text-[11px] text-amber-600">
+                      Pending
+                    </div>
+                  )}
+                  <div className="text-xs">
+                    <p className="font-bold text-slate-900">RM + Lead Customer Photo</p>
+                    <p className="text-slate-500">
+                      {verificationMedia?.rmWithCustomerPhotoAt
+                        ? formatDateTime(verificationMedia.rmWithCustomerPhotoAt)
+                        : "Not captured yet"}
+                    </p>
+                    {verificationMedia?.rmWithCustomerLat && verificationMedia?.rmWithCustomerLng && (
+                      <p className="font-mono text-[10px] text-slate-400">
+                        GPS: {Number(verificationMedia.rmWithCustomerLat).toFixed(4)}, {Number(verificationMedia.rmWithCustomerLng).toFixed(4)}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1123,11 +1201,24 @@ export default function BMReview() {
             </div>
 
             <div>
-              <div className="mb-1 flex justify-between">
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-slate-700">
                   BM Decision Remarks (Required for Query / Reject)
                 </label>
-                <span className="text-[11px] text-slate-400">{form.remarks.length}/500</span>
+                <div className="flex items-center gap-2">
+                  {isActionablePending && (
+                    <VoiceNoteButton
+                      disabled={saving}
+                      onTranscript={(text) =>
+                        setForm((p) => {
+                          const combined = p.remarks ? `${p.remarks.trim()} ${text}` : text;
+                          return { ...p, remarks: combined.slice(0, 500) };
+                        })
+                      }
+                    />
+                  )}
+                  <span className="text-[11px] text-slate-400">{form.remarks.length}/500</span>
+                </div>
               </div>
               <textarea
                 rows={4}
