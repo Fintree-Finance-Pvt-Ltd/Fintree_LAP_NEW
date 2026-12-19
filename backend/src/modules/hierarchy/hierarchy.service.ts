@@ -20,7 +20,7 @@ import { Country } from './entities/country.entity';
 import { State } from './entities/state.entity';
 
 export const ALLOWED_REPORTING_MANAGERS: Partial<Record<RoleCode, RoleCode[]>> = {
-  [RoleCode.RM]: [RoleCode.BM],
+  [RoleCode.RM]: [RoleCode.BM, RoleCode.CLUSTER_MANAGER],
   [RoleCode.BM]: [RoleCode.CLUSTER_MANAGER, RoleCode.STATE_HEAD],
   [RoleCode.CLUSTER_MANAGER]: [RoleCode.STATE_HEAD],
   [RoleCode.STATE_HEAD]: [RoleCode.ADMIN],
@@ -368,6 +368,7 @@ export class HierarchyService {
       mobile: u.mobile,
       email: u.email ?? null,
       roleCode: u.roles?.[0]?.code ?? null,
+      roleCodes: (u.roles ?? []).map((r) => String(r.code).toUpperCase()),
       roleName: u.roles?.[0]?.name ?? null,
       reportingTo: u.reportingTo ? Number(u.reportingTo) : null,
       countryId: u.countryId ? Number(u.countryId) : null,
@@ -378,7 +379,7 @@ export class HierarchyService {
 
     const userNodes = allUsers.map(serializeUser);
     const hasRole = (node: ReturnType<typeof serializeUser>, role: RoleCode) =>
-      node.roleCode === role;
+      node.roleCodes.includes(String(role).toUpperCase());
 
     const buildBmNode = (bm: ReturnType<typeof serializeUser>) => ({
       ...bm,
@@ -390,6 +391,9 @@ export class HierarchyService {
       branchManagers: userNodes
         .filter((u) => hasRole(u, RoleCode.BM) && u.reportingTo === cm.id)
         .map(buildBmNode),
+      directRms: userNodes.filter(
+        (u) => hasRole(u, RoleCode.RM) && u.reportingTo === cm.id,
+      ),
     });
 
     return countries.map((country) => {
@@ -426,6 +430,7 @@ export class HierarchyService {
                   assignedIds.add(bm.id);
                   bm.rms.forEach((rm) => assignedIds.add(rm.id));
                 });
+                node.directRms.forEach((rm) => assignedIds.add(rm.id));
                 return node;
               });
 
