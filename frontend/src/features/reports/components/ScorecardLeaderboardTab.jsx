@@ -170,7 +170,7 @@ export function ScorecardLeaderboardTab({
                     <span className="truncate font-bold text-slate-900">{row.name}</span>
                   </div>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    {row.hubName} • {row.spokeName} • {row.attendanceDays}d attendance
+                    {row.managerName !== "—" ? `Mgr: ${row.managerName} • ` : ""}{row.attendanceDays}d attendance
                   </p>
                 </div>
 
@@ -285,7 +285,7 @@ export function ScorecardLeaderboardTab({
                     <td className="px-4 py-3.5">
                       <div className="font-semibold text-slate-900">{row.name}</div>
                       <div className="text-[11px] text-slate-500">
-                        {row.hubName} • {row.spokeName}
+                        {row.managerName !== "—" ? `Mgr: ${row.managerName}` : row.mobile}
                       </div>
                     </td>
                     <td className="px-4 py-3.5 text-right font-semibold tabular-nums">
@@ -387,7 +387,7 @@ export function ScorecardLeaderboardTab({
                   Set Monthly Target ({activeMonth})
                 </h3>
                 <p className="text-xs text-slate-500">
-                  {editingRow.name} • {editingRow.hubName}
+                  {editingRow.name} • {editingRow.mobile}
                 </p>
               </div>
               <button

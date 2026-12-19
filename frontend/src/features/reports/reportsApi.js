@@ -5,7 +5,6 @@ const TAB_ENDPOINTS = {
   user_work: "/reports/user-work",
   locks_unlocks: "/reports/locks",
   bm_partner: "/reports/bm-partner",
-  hub_spoke: "/reports/hub-spoke",
   field_visits: "/reports/field-visits",
   aging_sla: "/reports/aging-sla",
   claims_leaves: "/reports/claims-leaves",

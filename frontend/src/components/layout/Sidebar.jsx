@@ -12,7 +12,6 @@ import {
   FaPlayCircle,
   FaRoute,
   FaUsers,
-  FaSlidersH,
   FaShieldAlt,
   FaLink,
   FaFolder,
@@ -27,7 +26,6 @@ import {
   FaUniversity,
   FaHandshake,
   FaBoxOpen,
-  FaBuilding,
   FaSitemap,
   FaTachometerAlt,
   FaClock,
@@ -89,11 +87,6 @@ const rolesConfig = {
           Icon: FaMapMarkerAlt,
         },
         {
-          to: "/admin/administration",
-          label: "Administration",
-          Icon: FaSlidersH,
-        },
-        {
           to: "/roles-access?tab=users",
           label: "Users",
           Icon: FaUsers,
@@ -114,11 +107,6 @@ const rolesConfig = {
           to: "/admin/products",
           label: "Products",
           Icon: FaBoxOpen,
-        },
-        {
-          to: "/admin/hub",
-          label: "Hub",
-          Icon: FaBuilding,
         },
         {
           to: "/admin/hierarchy",

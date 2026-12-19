@@ -75,7 +75,7 @@ export function RmCasesTab({
                     )}
                   </div>
                   <div className="text-xs text-slate-500">
-                    {rm.hubName} · {rm.spokeName}
+                    {rm.mobile} · Mgr: {rm.managerName}
                   </div>
                 </div>
                 <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 tabular-nums">
@@ -118,7 +118,7 @@ export function RmCasesTab({
             <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               <tr>
                 <th className="px-4 py-3">RM / User</th>
-                <th className="px-3 py-3">Hub / Spoke</th>
+                <th className="px-3 py-3">Reporting Manager</th>
                 <th className="px-3 py-3 text-right">Leads</th>
                 <th className="px-3 py-3 text-right">Logins</th>
                 <th className="px-3 py-3 text-right">RM Working</th>
@@ -148,8 +148,7 @@ export function RmCasesTab({
                     </div>
                   </td>
                   <td className="px-3 py-3 text-slate-600">
-                    <div>{rm.hubName}</div>
-                    <div className="text-[11px] text-slate-400">{rm.spokeName}</div>
+                    <div>{rm.managerName || "—"}</div>
                   </td>
                   <td className="px-3 py-3 text-right font-semibold text-slate-900">
                     {rm.leadsCreated}
@@ -301,7 +300,7 @@ export function RmCasesTab({
                   <td className="px-3 py-3">
                     <div className="font-medium text-slate-800">{c.rmName}</div>
                     <div className="text-[11px] text-slate-400">
-                      {c.hubName} / {c.spokeName}
+                      {c.rmMobile || "—"}
                     </div>
                   </td>
                   <td className="px-3 py-3 text-slate-600">
@@ -382,7 +381,7 @@ export function UserWorkTab({ data, onPageChange, loading }) {
               <div>
                 <div className="font-semibold text-slate-900">{u.name}</div>
                 <div className="text-xs text-slate-500">
-                  {(u.roles || []).join(", ")} · {u.hubName}
+                  {(u.roles || []).join(", ")} · {u.mobile}
                 </div>
               </div>
               {u.isLoginLocked ? (
@@ -458,7 +457,7 @@ export function UserWorkTab({ data, onPageChange, loading }) {
                 <td className="px-4 py-3">
                   <div className="font-semibold text-slate-900">{u.name}</div>
                   <div className="text-[11px] text-slate-500">
-                    {(u.roles || []).join(", ")} · {u.hubName}
+                    {(u.roles || []).join(", ")} · {u.location || u.mobile}
                   </div>
                 </td>
                 <td className="px-3 py-3">
@@ -571,7 +570,7 @@ export function LocksUnlocksTab({
                   <div>
                     <div className="font-semibold text-slate-900">{u.name}</div>
                     <div className="text-xs text-slate-500">
-                      {u.mobile} · {u.hubName}
+                      {u.mobile} · Mgr: {u.pendingApproverName}
                     </div>
                   </div>
                   <span
@@ -634,7 +633,7 @@ export function LocksUnlocksTab({
                 <div>
                   <div className="font-semibold text-slate-900">{r.userName}</div>
                   <div className="text-xs text-slate-500">
-                    Missed Date: {r.missedDate} · {r.hubName}
+                    Missed Date: {r.missedDate} · {r.userMobile}
                   </div>
                 </div>
                 <span
@@ -671,7 +670,7 @@ export function LocksUnlocksTab({
                   <td className="px-4 py-3">
                     <div className="font-semibold text-slate-900">{r.userName}</div>
                     <div className="text-[11px] text-slate-500">
-                      {r.userMobile} · {r.hubName}
+                      {r.userMobile}
                     </div>
                   </td>
                   <td className="px-3 py-3 font-medium text-slate-800">{r.missedDate}</td>

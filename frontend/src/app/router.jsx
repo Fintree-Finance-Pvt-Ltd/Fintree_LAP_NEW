@@ -25,9 +25,6 @@ import RoleDashboardRedirect from '../components/layout/RoleDashboardRedirect.js
 
 import AdminDashboard from '../features/ADMIN/pages/AdminDashboard.jsx';
 import RolesAccess from '../features/ADMIN/pages/rolesAccess.jsx';
-import Hub from "../features/Hub/pages/Hub.jsx"; //Hub
-import Spokes from "../features/Spokes/pages/Spokes.jsx"; //Spokes
-import Administration from "../features/ADMIN/pages/Administration.jsx"; //Administration
 import AuditTrailPage from "../features/ADMIN/pages/AuditTrailPage.jsx";
 import ProductsManagement from "../features/ADMIN/pages/ProductsManagement.jsx";
 import HierarchyManagement from "../features/ADMIN/pages/HierarchyManagement.jsx";
@@ -104,12 +101,9 @@ const protectedChildren = [
   { path: '/adminDashboard', element: <AdminDashboard /> },
   { path: "/admin/partners", element: <PartnersManagement /> },
   { path: "/admin/products", element: <ProductsManagement /> },
-  { path: "/admin/hub", element: <Hub /> },
-  { path: "/admin/spokes", element: <Spokes /> },
   { path: "/admin/hierarchy", element: <HierarchyManagement /> },
   { path: "/manager-dashboard", element: <HierarchyManagerDashboard /> },
   { path: "/audit", element: <AuditTrailPage /> },
-  { path: "/admin/administration", element: <Administration /> },
   { path: "/admin/todays-map", element: <TodaysMapPage /> },
   { path: "/todays-map", element: <TodaysMapPage /> },
 

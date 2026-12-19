@@ -942,7 +942,7 @@ export default function GeoVerification() {
                   <>
                     <div className="flex flex-col gap-1.5">
                       <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                        Distance from Spoke (KM)
+                        Distance Covered (KM)
                       </label>
 
                       <input
