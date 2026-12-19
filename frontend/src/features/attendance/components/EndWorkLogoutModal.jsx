@@ -50,7 +50,7 @@ export default function EndWorkLogoutModal({ onDirectLogout }) {
     if (!showEndModal) return;
 
     let isMounted = true;
-    const spokeName = typeof user?.spoke === "object" ? user?.spoke?.name : user?.spoke;
+    const baseLoc = user?.location || "";
 
     // Use currentCoords as immediate initial coordinates
     const initialLat =
@@ -71,7 +71,7 @@ export default function EndWorkLogoutModal({ onDirectLogout }) {
         loading: true,
         latitude: numLat,
         longitude: numLng,
-        address: spokeName ? `Spoke: ${spokeName}` : "Detecting address...",
+        address: baseLoc ? `Location: ${baseLoc}` : "Detecting address...",
       });
 
       reverseGeocodeCoords(numLat, numLng).then((addr) => {
@@ -79,7 +79,7 @@ export default function EndWorkLogoutModal({ onDirectLogout }) {
         setGeoState((prev) => ({
           ...prev,
           loading: false,
-          address: addr || (spokeName ? `Spoke: ${spokeName}` : "Office Workspace"),
+          address: addr || (baseLoc ? `Location: ${baseLoc}` : "Office Workspace"),
         }));
       });
     }
@@ -96,7 +96,7 @@ export default function EndWorkLogoutModal({ onDirectLogout }) {
             loading: false,
             latitude: lat,
             longitude: lng,
-            address: resolvedAddress || (spokeName ? `Spoke: ${spokeName}` : "Office Workspace"),
+            address: resolvedAddress || (baseLoc ? `Location: ${baseLoc}` : "Office Workspace"),
           });
         }
       })
@@ -106,22 +106,19 @@ export default function EndWorkLogoutModal({ onDirectLogout }) {
         setGeoState((prev) => ({
           ...prev,
           loading: false,
-          address: prev.address || (spokeName ? `Spoke: ${spokeName}` : "Office Workspace"),
+          address: prev.address || (baseLoc ? `Location: ${baseLoc}` : "Office Workspace"),
         }));
       });
 
     return () => {
       isMounted = false;
     };
-  }, [showEndModal, user?.spoke, currentCoords, attendanceRecord]);
+  }, [showEndModal, user?.location, currentCoords, attendanceRecord]);
 
   if (!showEndModal) return null;
 
   const getFinalPayload = () => {
-    const spoke =
-      typeof user?.spoke === "object"
-        ? user?.spoke?.name
-        : user?.spoke || "Workspace";
+    const fallbackLoc = user?.location || "Workspace";
 
     const finalLat =
       geoState.latitude ??
@@ -140,7 +137,7 @@ export default function EndWorkLogoutModal({ onDirectLogout }) {
     const locName =
       cleanLocationName(geoState.address) ||
       cleanLocationName(attendanceRecord?.currentLocation) ||
-      spoke ||
+      fallbackLoc ||
       "Office Workspace";
 
     return {

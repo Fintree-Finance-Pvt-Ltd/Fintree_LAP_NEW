@@ -10,7 +10,6 @@ import {
   Filter,
   Lock,
   MapPin,
-  Network,
   Receipt,
   RefreshCw,
   RotateCcw,
@@ -31,7 +30,6 @@ import {
   AgingSlaTab,
   ClaimsLeavesTab,
   FieldVisitsTab,
-  HubSpokeTab,
   TeamAccessTab,
 } from "../../reports/components/ExtendedReportTabs.jsx";
 import { ScorecardLeaderboardTab } from "../../reports/components/ScorecardLeaderboardTab.jsx";
@@ -42,7 +40,6 @@ const REPORT_TABS = [
   { id: "user_work", label: "User Work & Attendance", icon: Users },
   { id: "locks_unlocks", label: "Account Locks & Unlocks", icon: Lock },
   { id: "bm_partner", label: "BM & Partner Routing", icon: Building2 },
-  { id: "hub_spoke", label: "Hub & Spoke MIS", icon: Network },
   { id: "field_visits", label: "Field Visits & Readiness", icon: MapPin },
   { id: "aging_sla", label: "Aging, SLA & Bottlenecks", icon: Clock },
   { id: "claims_leaves", label: "Claims & Leaves", icon: Receipt },
@@ -65,8 +62,6 @@ export default function MISReports() {
   const [datePreset, setDatePreset] = useState("mtd");
   const [fromDate, setFromDate] = useState(defaultFrom);
   const [toDate, setToDate] = useState(defaultTo);
-  const [selectedHub, setSelectedHub] = useState("");
-  const [selectedSpoke, setSelectedSpoke] = useState("");
   const [selectedUser, setSelectedUser] = useState("");
   const [selectedProduct, setSelectedProduct] = useState("");
   const [searchText, setSearchText] = useState("");
@@ -190,11 +185,6 @@ export default function MISReports() {
   ]);
 
   const filterOptions = summaryData.filterOptions || {};
-  const availableSpokes = useMemo(() => {
-    const allSpokes = filterOptions.spokes || [];
-    if (!selectedHub) return allSpokes;
-    return allSpokes.filter((s) => String(s.hubId) === String(selectedHub));
-  }, [filterOptions.spokes, selectedHub]);
 
   const handleDatePreset = (preset) => {
     setDatePreset(preset);
@@ -231,8 +221,6 @@ export default function MISReports() {
     setAppliedFilters({
       fromDate,
       toDate,
-      hubId: selectedHub,
-      spokeId: selectedSpoke,
       userId: selectedUser,
       productId: selectedProduct,
       search: searchText.trim(),
@@ -243,8 +231,6 @@ export default function MISReports() {
     setDatePreset("mtd");
     setFromDate(defaultFrom);
     setToDate(defaultTo);
-    setSelectedHub("");
-    setSelectedSpoke("");
     setSelectedUser("");
     setSelectedProduct("");
     setSearchText("");
@@ -254,8 +240,6 @@ export default function MISReports() {
     setAppliedFilters({
       fromDate: defaultFrom,
       toDate: defaultTo,
-      hubId: "",
-      spokeId: "",
       userId: "",
       productId: "",
       search: "",
@@ -420,38 +404,7 @@ export default function MISReports() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
-            <select
-              value={selectedHub}
-              onChange={(e) => {
-                setSelectedHub(e.target.value);
-                setSelectedSpoke("");
-              }}
-              aria-label="Filter by Hub"
-              className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 outline-none focus:border-blue-500"
-            >
-              <option value="">All Hubs</option>
-              {(filterOptions.hubs || []).map((hub) => (
-                <option key={hub.id} value={String(hub.id)}>
-                  {hub.name}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={selectedSpoke}
-              onChange={(e) => setSelectedSpoke(e.target.value)}
-              aria-label="Filter by Spoke"
-              className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 outline-none focus:border-blue-500"
-            >
-              <option value="">All Spokes</option>
-              {availableSpokes.map((spoke) => (
-                <option key={spoke.id} value={String(spoke.id)}>
-                  {spoke.name}
-                </option>
-              ))}
-            </select>
-
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
             <select
               value={selectedUser}
               onChange={(e) => setSelectedUser(e.target.value)}
@@ -660,8 +613,6 @@ export default function MISReports() {
             navigate={navigate}
           />
         )}
-
-        {activeTab === "hub_spoke" && <HubSpokeTab data={tabData} />}
 
         {activeTab === "field_visits" && (
           <FieldVisitsTab

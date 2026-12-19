@@ -8,117 +8,6 @@ import {
   PaginationBar,
 } from "../reportUtils.jsx";
 
-export function HubSpokeTab({ data }) {
-  const rows = data?.hubSpokeReport || [];
-
-  return (
-    <section className="rounded-2xl border border-slate-200 bg-white shadow-xs">
-      <div className="border-b border-slate-100 px-4 py-4 sm:px-6">
-        <h2 className="text-base font-bold text-slate-900">
-          Hub & Spoke Performance Scorecard ({rows.length})
-        </h2>
-        <p className="text-xs text-slate-500">
-          Location-level breakdown of team headcount, locked accounts, logins, partner routing, and attendance days.
-        </p>
-      </div>
-
-      <div className="divide-y divide-slate-100 md:hidden">
-        {rows.map((row, idx) => (
-          <div key={`${row.hubName}-${row.spokeName}-${idx}`} className="space-y-2.5 p-4">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="font-semibold text-slate-900">{row.hubName}</div>
-                <div className="text-xs text-slate-500">{row.spokeName}</div>
-              </div>
-              <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 tabular-nums">
-                {row.conversionRatePct}% conv
-              </span>
-            </div>
-            <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-2.5 text-center text-xs tabular-nums">
-              <div>
-                <div className="text-slate-500">Team</div>
-                <div className="font-bold text-slate-900">{row.userCount}</div>
-              </div>
-              <div>
-                <div className="text-slate-500">Logins</div>
-                <div className="font-bold text-blue-600">{row.loginsCount}</div>
-              </div>
-              <div>
-                <div className="text-slate-500">Partner</div>
-                <div className="font-bold text-emerald-600">{row.sentToPartner}</div>
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <div className="hidden overflow-x-auto md:block">
-        <table className="w-full text-left text-xs">
-          <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-            <tr>
-              <th className="px-4 py-3">Hub</th>
-              <th className="px-3 py-3">Spoke</th>
-              <th className="px-3 py-3 text-right">Users</th>
-              <th className="px-3 py-3 text-right">Locked</th>
-              <th className="px-3 py-3 text-right">Attendance Days</th>
-              <th className="px-3 py-3 text-right">Leads</th>
-              <th className="px-3 py-3 text-right">Logins</th>
-              <th className="px-3 py-3 text-right">Pending BM</th>
-              <th className="px-3 py-3 text-right">Partner Routed</th>
-              <th className="px-3 py-3 text-right">Stale &gt;48h</th>
-              <th className="px-3 py-3 text-right">Routed Volume</th>
-              <th className="px-4 py-3 text-right">Conv %</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 tabular-nums">
-            {rows.map((row, idx) => (
-              <tr key={`${row.hubName}-${row.spokeName}-${idx}`} className="hover:bg-slate-50/70">
-                <td className="px-4 py-3 font-semibold text-slate-900">{row.hubName}</td>
-                <td className="px-3 py-3 text-slate-600">{row.spokeName}</td>
-                <td className="px-3 py-3 text-right text-slate-700">{row.userCount}</td>
-                <td className="px-3 py-3 text-right font-semibold text-rose-600">
-                  {row.lockedUsers}
-                </td>
-                <td className="px-3 py-3 text-right text-slate-700">
-                  {row.attendanceDaysTotal}
-                </td>
-                <td className="px-3 py-3 text-right font-semibold text-slate-900">
-                  {row.leadsCreated}
-                </td>
-                <td className="px-3 py-3 text-right text-slate-700">{row.loginsCount}</td>
-                <td className="px-3 py-3 text-right font-semibold text-blue-600">
-                  {row.bmPending}
-                </td>
-                <td className="px-3 py-3 text-right font-semibold text-emerald-600">
-                  {row.sentToPartner}
-                </td>
-                <td className="px-3 py-3 text-right font-semibold text-amber-600">
-                  {row.staleCases}
-                </td>
-                <td className="px-3 py-3 text-right font-semibold text-slate-900">
-                  {formatCompactInr(row.routedVolume)}
-                </td>
-                <td className="px-4 py-3 text-right">
-                  <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-800">
-                    {row.conversionRatePct}%
-                  </span>
-                </td>
-              </tr>
-            ))}
-            {!rows.length && (
-              <tr>
-                <td colSpan={12} className="px-4 py-10 text-center text-slate-400">
-                  No Hub / Spoke records found.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-}
-
 export function FieldVisitsTab({ data, onPageChange, loading, navigate }) {
   const visitSummary = data?.visitSummary || {};
   const rmList = data?.rmVisitEfficiency || [];
@@ -168,7 +57,6 @@ export function FieldVisitsTab({ data, onPageChange, loading, navigate }) {
             <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               <tr>
                 <th className="px-4 py-3">RM</th>
-                <th className="px-3 py-3">Hub / Spoke</th>
                 <th className="px-3 py-3 text-right">Total Visits</th>
                 <th className="px-3 py-3 text-right">Completed</th>
                 <th className="px-3 py-3 text-right">Geo-Tagged</th>
@@ -179,9 +67,6 @@ export function FieldVisitsTab({ data, onPageChange, loading, navigate }) {
               {rmList.map((r) => (
                 <tr key={r.userId} className="hover:bg-slate-50/70">
                   <td className="px-4 py-3 font-semibold text-slate-900">{r.name}</td>
-                  <td className="px-3 py-3 text-slate-600">
-                    {r.hubName} / {r.spokeName}
-                  </td>
                   <td className="px-3 py-3 text-right text-slate-700">{r.totalVisits}</td>
                   <td className="px-3 py-3 text-right font-semibold text-emerald-600">
                     {r.completedVisits}
@@ -196,7 +81,7 @@ export function FieldVisitsTab({ data, onPageChange, loading, navigate }) {
               ))}
               {!rmList.length && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
                     No field visit data available.
                   </td>
                 </tr>
@@ -472,7 +357,7 @@ export function ClaimsLeavesTab({ data, onPageChange, loading }) {
             <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               <tr>
                 <th className="px-4 py-3">Claim #</th>
-                <th className="px-3 py-3">User & Hub</th>
+                <th className="px-3 py-3">User</th>
                 <th className="px-3 py-3">Category & Title</th>
                 <th className="px-3 py-3">Expense Date</th>
                 <th className="px-3 py-3 text-right">Amount</th>
@@ -486,7 +371,6 @@ export function ClaimsLeavesTab({ data, onPageChange, loading }) {
                   <td className="px-4 py-3 font-semibold text-slate-900">{c.claimNumber}</td>
                   <td className="px-3 py-3">
                     <div className="font-medium text-slate-800">{c.userName}</div>
-                    <div className="text-[11px] text-slate-400">{c.hubName}</div>
                   </td>
                   <td className="px-3 py-3">
                     <div className="font-medium text-slate-800">{c.title}</div>
@@ -532,7 +416,7 @@ export function ClaimsLeavesTab({ data, onPageChange, loading }) {
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               <tr>
-                <th className="px-4 py-3">User & Hub</th>
+                <th className="px-4 py-3">User</th>
                 <th className="px-3 py-3">Leave Type</th>
                 <th className="px-3 py-3">Dates</th>
                 <th className="px-3 py-3 text-right">Days</th>
@@ -546,7 +430,6 @@ export function ClaimsLeavesTab({ data, onPageChange, loading }) {
                 <tr key={l.id} className="hover:bg-slate-50/70">
                   <td className="px-4 py-3">
                     <div className="font-semibold text-slate-900">{l.userName}</div>
-                    <div className="text-[11px] text-slate-400">{l.hubName}</div>
                   </td>
                   <td className="px-3 py-3 font-medium text-slate-700">{l.leaveType}</td>
                   <td className="px-3 py-3 text-slate-600">
@@ -667,7 +550,7 @@ export function TeamAccessTab({ data, onPageChange, loading }) {
                 <th className="px-4 py-3">User & Mobile</th>
                 <th className="px-3 py-3">Roles</th>
                 <th className="px-3 py-3">Assigned Products</th>
-                <th className="px-3 py-3">Manager & Hub</th>
+                <th className="px-3 py-3">Reporting Manager &amp; Location</th>
                 <th className="px-3 py-3">Health Flags</th>
                 <th className="px-4 py-3">Last Activity</th>
               </tr>
@@ -698,9 +581,9 @@ export function TeamAccessTab({ data, onPageChange, loading }) {
                   </td>
                   <td className="px-3 py-3 text-slate-600">
                     <div>Mgr: {u.managerName}</div>
-                    <div className="text-[11px] text-slate-400">
-                      {u.hubName} / {u.spokeName}
-                    </div>
+                    {u.location && (
+                      <div className="text-[11px] text-slate-400">{u.location}</div>
+                    )}
                   </td>
                   <td className="px-3 py-3">
                     <div className="flex flex-wrap gap-1">

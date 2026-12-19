@@ -396,6 +396,7 @@ export default function HierarchyManagement() {
                                         </div>
                                         <span className="text-xs font-bold text-purple-700">
                                           {cm.branchManagers?.length || 0} BMs
+                                          {cm.directRms?.length ? ` • ${cm.directRms.length} Direct RMs` : ""}
                                         </span>
                                       </div>
 
@@ -404,10 +405,34 @@ export default function HierarchyManagement() {
                                           cm.branchManagers.map((bm) => (
                                             <BmCard key={bm.id} bm={bm} />
                                           ))
-                                        ) : (
+                                        ) : !cm.directRms?.length ? (
                                           <p className="text-xs text-slate-400">
-                                            No BMs assigned under this Cluster Manager.
+                                            No BMs or RMs assigned under this Cluster Manager.
                                           </p>
+                                        ) : null}
+
+                                        {cm.directRms?.length > 0 && (
+                                          <div className="rounded-2xl border border-slate-200 bg-white/80 p-3.5">
+                                            <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-purple-700">
+                                              RMs reporting directly to Cluster Manager
+                                            </div>
+                                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                                              {cm.directRms.map((rm) => (
+                                                <div
+                                                  key={rm.id}
+                                                  className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2"
+                                                >
+                                                  <div className="min-w-0">
+                                                    <div className="truncate text-xs font-bold text-slate-700">{rm.name}</div>
+                                                    <div className="text-[11px] text-slate-400">{rm.mobile}</div>
+                                                  </div>
+                                                  <span className="ml-2 shrink-0 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                                                    RM
+                                                  </span>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          </div>
                                         )}
                                       </div>
                                     </div>

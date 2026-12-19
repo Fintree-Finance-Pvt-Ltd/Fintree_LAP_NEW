@@ -35,7 +35,7 @@ const ROLES_REQUIRING_MANAGER = new Set([
 ]);
 
 const REPORTING_HINT = {
-  RM: "RM must report to a Branch Manager (BM) in the selected state.",
+  RM: "RM can report to a Branch Manager (BM) or directly to a Cluster Manager in the selected state.",
   BM: "BM can report to a Cluster Manager or directly to the State Head in the selected state.",
   CLUSTER_MANAGER: "Cluster Manager reports to a State Head in the selected state.",
   STATE_HEAD: "State Head oversees the selected state (reporting manager optional).",
@@ -46,7 +46,7 @@ const informationCards = [
     title: "Sales hierarchy",
     points: [
       "Country -> State -> State Head -> Cluster Manager -> BM -> RM",
-      "RMs report to their Branch Manager (BM)",
+      "RMs report to a Branch Manager (BM) or directly to a Cluster Manager",
       "BMs report to Cluster Manager or directly to State Head",
       "Cluster Managers report to the State Head",
     ],

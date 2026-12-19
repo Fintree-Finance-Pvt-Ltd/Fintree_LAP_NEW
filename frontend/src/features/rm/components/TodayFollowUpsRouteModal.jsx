@@ -204,8 +204,8 @@ export default function TodayFollowUpsRouteModal({
           setUserGps({
             latitude: 19.076, // Default Mumbai / fallback
             longitude: 72.8777,
-            name: `${userName} (Spoke Area)`,
-            address: spokeLocation || "Spoke Branch",
+            name: `${userName} (Start Area)`,
+            address: spokeLocation || "Start Location",
           });
         }
       }

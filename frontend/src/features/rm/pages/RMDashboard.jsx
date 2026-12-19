@@ -111,7 +111,7 @@ export default function RMDashboard() {
           <div className="space-y-2.5">
             <div className="inline-flex items-center gap-2 rounded-full border border-blue-200/60 bg-blue-50/90 px-3 py-1 text-xs font-semibold text-blue-700 shadow-2xs">
               <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
-              <span>Operational View • {user?.spoke || "Central Spoke"}</span>
+              <span>Operational View • {user?.location || "Field Operations"}</span>
             </div>
 
             <h2 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
