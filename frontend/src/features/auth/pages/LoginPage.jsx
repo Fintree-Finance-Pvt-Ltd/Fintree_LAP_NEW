@@ -6,6 +6,7 @@ import { Button } from "../../../components/ui/button.jsx";
 import { Card, CardContent } from "../../../components/ui/card.jsx";
 import { Input } from "../../../components/ui/input.jsx";
 import InstallAppButton from "../../../components/pwa/InstallAppButton.jsx";
+import FirstLoginSelfieModal from "../components/FirstLoginSelfieModal.jsx";
 import { authApi } from "../authApi.js";
 import { setCredentials } from "../authSlice.js";
 
@@ -31,6 +32,9 @@ export default function LoginPage() {
   const [forgotBusy, setForgotBusy] = useState(false);
   const [forgotError, setForgotError] = useState("");
   const [forgotSuccess, setForgotSuccess] = useState("");
+  const [selfiePromptOpen, setSelfiePromptOpen] = useState(false);
+  const [pendingDestination, setPendingDestination] = useState("/dashboard");
+  const [loggedInUserName, setLoggedInUserName] = useState("");
 
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -83,6 +87,12 @@ export default function LoginPage() {
         : [];
 
       const destination = roles.includes("RM") ? "/rmDashboard" : "/dashboard";
+      if (!authData?.user?.selfieUrl) {
+        setLoggedInUserName(authData?.user?.name || "User");
+        setPendingDestination(destination);
+        setSelfiePromptOpen(true);
+        return;
+      }
       navigate(destination, { replace: true });
     } catch (error) {
       if (error?.errorCode === "ACCOUNT_LOCKED_MISSED_PUNCH_OUT") {
@@ -566,6 +576,15 @@ export default function LoginPage() {
           </div>
         </div>
       )}
+
+      <FirstLoginSelfieModal
+        open={selfiePromptOpen}
+        userName={loggedInUserName}
+        onSuccess={() => {
+          setSelfiePromptOpen(false);
+          navigate(pendingDestination || "/dashboard", { replace: true });
+        }}
+      />
     </div>
   );
 }

@@ -37,7 +37,9 @@ import {
   FaMicrophone,
 } from "react-icons/fa";
 import { Building2 } from "lucide-react";
+import { PERMISSIONS } from "../../constants/permissions.js";
 import { useAuth } from "../../hooks/useAuth";
+import { usePermissions } from "../../hooks/usePermissions.js";
 
 const rolesConfig = {
   RM: [
@@ -557,6 +559,7 @@ const rolesConfig = {
           to: "/reports",
           label: "MIS & Reports",
           Icon: FaChartBar,
+          permission: PERMISSIONS.REPORTS_READ,
         },
       ],
     },
@@ -599,6 +602,7 @@ function normalizeRoles(user) {
 
 export function useSidebarNav() {
   const { user } = useAuth();
+  const { can } = usePermissions();
   const location = useLocation();
   const roles = normalizeRoles(user);
   const currentRoleAccessTab =
@@ -636,6 +640,7 @@ export function useSidebarNav() {
         if (!group) continue;
 
         for (const item of group.items) {
+          if (item.permission && !can(item.permission)) continue;
           if (seenTo.has(item.to)) continue;
           seenTo.add(item.to);
           collected.push(item);

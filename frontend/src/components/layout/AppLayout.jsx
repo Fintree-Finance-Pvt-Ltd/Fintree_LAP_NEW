@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useDispatch } from "react-redux";
 import { Outlet, useLocation } from "react-router-dom";
 import { FiClock, FiPlayCircle } from "react-icons/fi";
 
@@ -7,6 +8,10 @@ import HeaderContainer from "./HeaderContainer.jsx";
 import MobileSidebar from "./MobileSidebar.jsx";
 import { LayoutContext } from "./LayoutContext.jsx";
 import StartWorkModal from "../../features/attendance/components/StartWorkModal.jsx";
+import FirstLoginSelfieModal from "../../features/auth/components/FirstLoginSelfieModal.jsx";
+import { authApi } from "../../features/auth/authApi.js";
+import { updateUserSelfie } from "../../features/auth/authSlice.js";
+import { useAuth } from "../../hooks/useAuth.js";
 import { useAttendance } from "../../context/AttendanceContext.jsx";
 
 const RM_WORK_PREFIXES = [
@@ -24,8 +29,42 @@ const RM_WORK_PREFIXES = [
 ];
 
 export default function AppLayout() {
+  const dispatch = useDispatch();
+  const { user, isAuthenticated } = useAuth();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [profileChecked, setProfileChecked] = useState(false);
   const location = useLocation();
+
+  useEffect(() => {
+    if (!isAuthenticated || !user?.id || user?.selfieUrl) {
+      setProfileChecked(true);
+      return;
+    }
+
+    let cancelled = false;
+    authApi
+      .profile()
+      .then((res) => {
+        if (cancelled) return;
+        const prof = res?.data?.data ?? res?.data ?? res;
+        if (prof?.selfieUrl) {
+          dispatch(
+            updateUserSelfie({
+              selfieUrl: prof.selfieUrl,
+              selfieCapturedAt: prof.selfieCapturedAt,
+            }),
+          );
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setProfileChecked(true);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, user?.id, user?.selfieUrl, dispatch]);
   const {
     isRmUser,
     isWorkStarted,
@@ -91,6 +130,11 @@ export default function AppLayout() {
         </main>
 
         <StartWorkModal />
+
+        <FirstLoginSelfieModal
+          open={Boolean(isAuthenticated && user?.id && profileChecked && !user?.selfieUrl)}
+          userName={user?.name}
+        />
       </div>
     </LayoutContext.Provider>
   );

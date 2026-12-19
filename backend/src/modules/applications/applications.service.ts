@@ -1032,8 +1032,20 @@ export class ApplicationsService {
       });
       if (!application) throw new NotFoundException("Application not found");
       await this.assertVisibleToActor(application, actor);
-      if (application.status !== ApplicationStatus.DRAFT)
-        throw new BadRequestException("Application must be in DRAFT status");
+      const submittableStatuses = new Set<string>([
+        ApplicationStatus.DRAFT,
+        ApplicationStatus.LEAD_CREATED,
+        ApplicationStatus.IN_PROGRESS,
+        ApplicationStatus.BM_QUERY,
+      ]);
+      if (
+        application.stage !== ApplicationStage.RM ||
+        !submittableStatuses.has(String(application.status || "").toUpperCase())
+      ) {
+        throw new BadRequestException(
+          "Only RM-stage draft or query leads can be submitted from this form.",
+        );
+      }
 
       // ==========================================
       // 1. PREPARING APPLICATION UPDATE PAYLOAD
@@ -1790,7 +1802,7 @@ export class ApplicationsService {
       where: {
         id,
       },
-      relations: ["product"],
+      relations: ["product", "sentToPartner"],
     });
 
     if (!application) {
@@ -1815,6 +1827,23 @@ export class ApplicationsService {
       },
     });
 
+    const creatorUser = application.createdBy
+      ? await this.users.findOne({
+          where: { id: Number(application.createdBy) },
+        })
+      : null;
+
+    const creatorSummary = creatorUser
+      ? {
+          id: Number(creatorUser.id),
+          name: creatorUser.name,
+          mobile: creatorUser.mobile,
+          email: creatorUser.email ?? null,
+          selfieUrl: creatorUser.selfieUrl ?? null,
+          selfieCapturedAt: creatorUser.selfieCapturedAt ?? null,
+        }
+      : null;
+
     /*
      * Return application even when profile is not yet created.
      */
@@ -1825,6 +1854,7 @@ export class ApplicationsService {
           productId: application.productId ? Number(application.productId) : null,
           productName: application.product?.name ?? null,
           productCode: application.product?.code ?? null,
+          creator: creatorSummary,
 
           applicationId: Number(application.id),
 
@@ -1856,6 +1886,7 @@ export class ApplicationsService {
         productId: application.productId ? Number(application.productId) : null,
         productName: application.product?.name ?? null,
         productCode: application.product?.code ?? null,
+        creator: creatorSummary,
 
         /*
          * Customer profile fields available directly
@@ -1925,6 +1956,81 @@ export class ApplicationsService {
 
           applicationId: Number(profileApplicationId),
         },
+      },
+    };
+  }
+
+  async uploadRmWithCustomerPhoto(
+    applicationId: number,
+    relativePath: string,
+    body: { latitude?: string; longitude?: string },
+    actor: Actor,
+  ) {
+    const application = await this.applications.findOne({
+      where: { id: applicationId },
+    });
+    if (!application) {
+      throw new NotFoundException(`Application ${applicationId} was not found.`);
+    }
+
+    const visibleUserIds = await this.getVisibleSalesUserIds(actor);
+    if (visibleUserIds) {
+      const canAccess =
+        visibleUserIds.includes(Number(application.createdBy)) ||
+        visibleUserIds.includes(Number(application.assignedTo));
+      if (!canAccess) {
+        throw new ForbiddenException(
+          "You do not have access to update this application.",
+        );
+      }
+    }
+
+    const now = new Date();
+    const latNum =
+      body?.latitude !== undefined && body?.latitude !== ""
+        ? Number(body.latitude)
+        : null;
+    const lngNum =
+      body?.longitude !== undefined && body?.longitude !== ""
+        ? Number(body.longitude)
+        : null;
+
+    application.rmWithCustomerPhotoUrl = relativePath;
+    application.rmWithCustomerPhotoAt = now;
+    application.rmWithCustomerLat =
+      latNum !== null && Number.isFinite(latNum) ? latNum.toFixed(7) : null;
+    application.rmWithCustomerLng =
+      lngNum !== null && Number.isFinite(lngNum) ? lngNum.toFixed(7) : null;
+    application.updatedBy = Number(actor.id);
+
+    const saved = await this.applications.save(application);
+
+    const auditRepo = this.dataSource.getRepository(AuditLog);
+    await auditRepo.save(
+      auditRepo.create({
+        action: "RM_WITH_CUSTOMER_PHOTO_UPLOADED",
+        entityName: "applications",
+        entityId: Number(saved.id),
+        createdBy: Number(actor.id),
+        snapshot: {
+          applicationId: Number(saved.id),
+          rmWithCustomerPhotoUrl: saved.rmWithCustomerPhotoUrl,
+          capturedAt: saved.rmWithCustomerPhotoAt,
+          latitude: saved.rmWithCustomerLat,
+          longitude: saved.rmWithCustomerLng,
+        },
+      }),
+    );
+
+    return {
+      success: true,
+      message: "RM & lead person verification photo uploaded successfully.",
+      data: {
+        applicationId: Number(saved.id),
+        rmWithCustomerPhotoUrl: saved.rmWithCustomerPhotoUrl,
+        rmWithCustomerPhotoAt: saved.rmWithCustomerPhotoAt,
+        rmWithCustomerLat: saved.rmWithCustomerLat,
+        rmWithCustomerLng: saved.rmWithCustomerLng,
       },
     };
   }

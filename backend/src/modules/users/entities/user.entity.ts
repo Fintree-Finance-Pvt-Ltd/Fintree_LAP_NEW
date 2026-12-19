@@ -39,6 +39,12 @@ export class User {
   @Column({ type: 'varchar', length: 120, nullable: true })
   location?: string | null;
 
+  @Column({ name: 'selfie_url', type: 'varchar', length: 500, nullable: true })
+  selfieUrl?: string | null;
+
+  @Column({ name: 'selfie_captured_at', type: 'datetime', precision: 6, nullable: true })
+  selfieCapturedAt?: Date | null;
+
   @Index('IDX_users_country_id')
   @Column({ name: 'country_id', type: 'bigint', unsigned: true, nullable: true })
   countryId?: number | null;

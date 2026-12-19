@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 
+import { PERMISSIONS } from '../constants/permissions.constant';
 import { PERMISSIONS_KEY } from '../decorators/permissions.decorator';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 
@@ -66,12 +67,19 @@ export class PermissionsGuard implements CanActivate {
     if (
       roles.includes('SUPER_ADMIN') ||
       roles.includes('ADMIN') ||
-      roles.includes('ADMINISTRATOR') ||
-      roles.includes('RM') ||
-      roles.includes('RELATIONSHIP_MANAGER') ||
-      roles.includes('OPERATIONS') ||
-      roles.includes('OPS') ||
-      roles.includes('CREDIT_MANAGER')
+      roles.includes('ADMINISTRATOR')
+    ) {
+      return true;
+    }
+
+    // Legacy broad bypass for operational roles does NOT apply to strictly gated permissions like reports:read
+    if (
+      !permissions.includes(PERMISSIONS.REPORTS_READ) &&
+      (roles.includes('RM') ||
+        roles.includes('RELATIONSHIP_MANAGER') ||
+        roles.includes('OPERATIONS') ||
+        roles.includes('OPS') ||
+        roles.includes('CREDIT_MANAGER'))
     ) {
       return true;
     }

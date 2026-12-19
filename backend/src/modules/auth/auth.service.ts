@@ -105,6 +105,8 @@ export class AuthService {
           reportingTo: user.reportingTo ? Number(user.reportingTo) : null,
           managerName: user.manager?.name ?? null,
           location: user.location ?? null,
+          selfieUrl: user.selfieUrl ?? null,
+          selfieCapturedAt: user.selfieCapturedAt ?? null,
           products: (user.products ?? [])
             .filter((p) => p.isActive)
             .map((p) => ({ id: Number(p.id), name: p.name, code: p.code })),
@@ -165,7 +167,7 @@ export class AuthService {
     return { data: { accessToken } };
   }
 
-  profile(user: {
+  async profile(user: {
     id: number;
     mobile?: string;
     email?: string | null;
@@ -175,7 +177,15 @@ export class AuthService {
     stateId?: number | null;
     reportingTo?: number | null;
   }) {
-    return { data: user };
+    const dbUser = await this.users.findOne({ where: { id: Number(user.id) } });
+    return {
+      data: {
+        ...user,
+        name: dbUser?.name ?? null,
+        selfieUrl: dbUser?.selfieUrl ?? null,
+        selfieCapturedAt: dbUser?.selfieCapturedAt ?? null,
+      },
+    };
   }
 
   async sendForgotPasswordOtp(rawMobile: string) {

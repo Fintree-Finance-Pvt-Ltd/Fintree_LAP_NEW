@@ -187,7 +187,15 @@ export default function BMReview() {
           [];
         setApplications(Array.isArray(payload) ? payload : []);
       } catch (error) {
-        if (error?.name === "CanceledError" || error?.code === "ERR_CANCELED") return;
+        if (
+          signal?.aborted ||
+          error?.isCanceled ||
+          error?.name === "CanceledError" ||
+          error?.code === "ERR_CANCELED" ||
+          error?.message === "canceled"
+        ) {
+          return;
+        }
         setQueueError(getErrorMessage(error, "Unable to load BM review queue."));
       } finally {
         if (!signal?.aborted) setQueueLoading(false);
@@ -232,7 +240,15 @@ export default function BMReview() {
           remarks: review.remarks || payload?.partnerRouting?.bmRemarks || "",
         });
       } catch (error) {
-        if (error?.name === "CanceledError" || error?.code === "ERR_CANCELED") return;
+        if (
+          signal?.aborted ||
+          error?.isCanceled ||
+          error?.name === "CanceledError" ||
+          error?.code === "ERR_CANCELED" ||
+          error?.message === "canceled"
+        ) {
+          return;
+        }
         setDetailError(getErrorMessage(error, "Unable to load case details for BM review."));
       } finally {
         if (!signal?.aborted) setDetailLoading(false);

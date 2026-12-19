@@ -11,6 +11,7 @@ export default function Step6ReviewSubmit({
   isApplicantPanUploaded,
   isApplicantAadhaarUploaded,
   isApplicantPhotoUploaded,
+  hasRmWithCustomerPhoto = false,
   isApplicantSaleDeedUploaded,
   isApplicantPropertyTaxReceiptUploaded,
   isApplicantKhataCertificateUploaded,
@@ -142,6 +143,20 @@ export default function Step6ReviewSubmit({
               <dt className="text-slate-400 font-medium">Gender / Marital</dt>
               <dd className="font-semibold text-slate-800">
                 {formData.gender || "—"} / {formData.maritalStatus || "—"}
+              </dd>
+            </div>
+            <div className="col-span-2">
+              <dt className="text-slate-400 font-medium">RM + Lead Person Photo</dt>
+              <dd className="mt-0.5">
+                {hasRmWithCustomerPhoto ? (
+                  <span className="inline-flex rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 border border-emerald-200">
+                    Captured
+                  </span>
+                ) : (
+                  <span className="inline-flex rounded-md bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 border border-amber-200">
+                    Not Captured Yet (Step 1)
+                  </span>
+                )}
               </dd>
             </div>
           </dl>

@@ -146,6 +146,40 @@ export class Application {
   })
   bmDecidedBy?: number | null;
 
+  @Column({
+    name: "rm_with_customer_photo_url",
+    type: "varchar",
+    length: 500,
+    nullable: true,
+  })
+  rmWithCustomerPhotoUrl?: string | null;
+
+  @Column({
+    name: "rm_with_customer_photo_at",
+    type: "datetime",
+    precision: 6,
+    nullable: true,
+  })
+  rmWithCustomerPhotoAt?: Date | null;
+
+  @Column({
+    name: "rm_with_customer_lat",
+    type: "decimal",
+    precision: 10,
+    scale: 7,
+    nullable: true,
+  })
+  rmWithCustomerLat?: string | null;
+
+  @Column({
+    name: "rm_with_customer_lng",
+    type: "decimal",
+    precision: 10,
+    scale: 7,
+    nullable: true,
+  })
+  rmWithCustomerLng?: string | null;
+
   @VersionColumn()
   version: number;
 

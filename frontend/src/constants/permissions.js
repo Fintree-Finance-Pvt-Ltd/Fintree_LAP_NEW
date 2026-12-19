@@ -9,5 +9,6 @@ export const PERMISSIONS = {
   CREDIT_APPROVE: 'credit:approve',
   PAYMENT_CHECK: 'payment:check',
   DISBURSEMENT_APPROVE: 'disbursement:approve',
-  AUDIT_READ: 'audit:read'
+  AUDIT_READ: 'audit:read',
+  REPORTS_READ: 'reports:read'
 };

@@ -131,9 +131,6 @@ const protectedChildren = [
 },
 
   {path: "/operations/head/:applicationId", element: <OpsHead />,},
-  // Common MIS and reports route
-  { path: "/reports",element: <MISReports />, },
-
   {path: "/operations-review", element: <OPSReview />, },
 
   { path: "/field-visits", element: <FieldVisits /> },
@@ -228,7 +225,6 @@ const protectedChildren = [
     '/organization',
     '/product-policy',
     '/integrations',
-    '/reports'
   ].map((path) => ({ path, element: <PlaceholderPage /> }))
 ];
 
@@ -247,6 +243,10 @@ export const router = createBrowserRouter([
           {
             element: <PermissionRoute permission={PERMISSIONS.AUDIT_READ} />,
             children: [{ path: '/secure/audit', element: <PlaceholderPage title="Audit" /> }]
+          },
+          {
+            element: <PermissionRoute permission={PERMISSIONS.REPORTS_READ} />,
+            children: [{ path: '/reports', element: <MISReports /> }]
           }
         ]
       }

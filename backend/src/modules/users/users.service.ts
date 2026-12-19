@@ -503,6 +503,46 @@ export class UsersService {
       .getOne();
   }
 
+  async saveOwnSelfie(userId: number, filePath: string) {
+    const user = await this.userRepository.findOne({
+      where: { id: Number(userId) },
+    });
+    if (!user) {
+      throw new NotFoundException("User not found.");
+    }
+    if (user.selfieUrl) {
+      throw new ConflictException(
+        "Your baseline selfie is already registered. Ask Admin to reset it if re-capture is needed.",
+      );
+    }
+
+    user.selfieUrl = filePath;
+    user.selfieCapturedAt = new Date();
+    user.updatedBy = Number(userId);
+    const saved = await this.userRepository.save(user);
+
+    return {
+      selfieUrl: saved.selfieUrl,
+      selfieCapturedAt: saved.selfieCapturedAt,
+    };
+  }
+
+  async resetUserSelfie(userId: number, actorId?: number) {
+    const user = await this.userRepository.findOne({
+      where: { id: Number(userId) },
+    });
+    if (!user) {
+      throw new NotFoundException("User not found.");
+    }
+
+    user.selfieUrl = null;
+    user.selfieCapturedAt = null;
+    user.updatedBy = actorId;
+    await this.userRepository.save(user);
+
+    return { userId: Number(user.id), reset: true };
+  }
+
   private formatUser(user: User) {
     const primaryRole = user.roles?.[0] ?? null;
     return {
@@ -535,6 +575,8 @@ export class UsersService {
       isActive: Boolean(user.isActive),
       isLoginLocked: Boolean(user.isLoginLocked),
       lockedReason: user.lockedReason ?? null,
+      selfieUrl: user.selfieUrl ?? null,
+      selfieCapturedAt: user.selfieCapturedAt ?? null,
       status: user.isActive ? "Active" : "Inactive",
       products: (user.products ?? []).map((product) => ({
         id: Number(product.id),

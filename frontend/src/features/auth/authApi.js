@@ -25,4 +25,7 @@ export const authApi = {
     ),
 
   profile: () => apiClient.get("/auth/profile"),
+
+  uploadSelfie: (formData) =>
+    apiClient.post("/users/me/selfie", formData),
 };
